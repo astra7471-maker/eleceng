@@ -1,0 +1,1516 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>태양광 단지 배선 비교기</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<style>
+/* 배치 개념: 왼쪽에 설계 조건 패널, 오른쪽에 배선도와 결과. 화면 틀은 도면처럼 잉크색만 쓰고 색은 케이블에만 쓴다. */
+:root {
+  --bg: #eceff1;
+  --surface: #fbfcfc;
+  --surface-2: #f2f4f6;
+  --inset: #e6eaed;
+  --ink: #12181c;
+  --ink-2: #45505a;
+  --ink-3: #6b7782;
+  --line: #d6dce1;
+  --line-2: #b2bcc5;
+  --sel: #5b47c9;
+  --on-ink: #fbfcfc;
+  --shadow: 0 6px 18px rgba(18, 24, 28, 0.14);
+
+  /* 케이블 계열: 색은 대상에 고정 (DC 스트링 · 집전 · 22.9kV · 손실 · 트렌치 · 설비 · 동 · 알루미늄) */
+  --s-dc: #2a78d6;
+  --s-col: #eb6834;
+  --s-mv: #1baf7a;
+  --s-loss: #eda100;
+  --s-trench: #e87ba4;
+  --s-equip: #008300;
+  --s-cu: #e34948;
+  --s-al: #6250d6;
+  --warn: #fab219;
+  --crit: #d03b3b;
+
+  --map-bg: #e4e8eb;
+  --map-site: #f8f9f9;
+  --map-road: #e3e7ea;
+  --table: #cdd4da;
+  --zone-1: #c8d2dc;
+  --zone-2: #ddd5c3;
+  --zone-3: #c6d8cb;
+  --zone-4: #dacddc;
+  --zone-5: #d5d9c0;
+  --zone-6: #c2d6db;
+
+  --font: 'IBM Plex Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', 'IBM Plex Sans KR', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #0e1215;
+    --surface: #161b1f;
+    --surface-2: #1b2126;
+    --inset: #232a30;
+    --ink: #e8edf0;
+    --ink-2: #b4bfc8;
+    --ink-3: #8a96a0;
+    --line: #2a333a;
+    --line-2: #414d57;
+    --sel: #a195f0;
+    --on-ink: #12181c;
+    --shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+    --s-dc: #3987e5;
+    --s-col: #d95926;
+    --s-mv: #199e70;
+    --s-loss: #c98500;
+    --s-trench: #d55181;
+    --s-equip: #0ca30c;
+    --s-cu: #e66767;
+    --s-al: #9085e9;
+    --warn: #fab219;
+    --crit: #d03b3b;
+    --map-bg: #0e1215;
+    --map-site: #171c20;
+    --map-road: #20272d;
+    --table: #2f3942;
+    --zone-1: #2c3742;
+    --zone-2: #3c372b;
+    --zone-3: #2a3b31;
+    --zone-4: #3a303c;
+    --zone-5: #373a2a;
+    --zone-6: #27393e;
+  }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0e1215;
+  --surface: #161b1f;
+  --surface-2: #1b2126;
+  --inset: #232a30;
+  --ink: #e8edf0;
+  --ink-2: #b4bfc8;
+  --ink-3: #8a96a0;
+  --line: #2a333a;
+  --line-2: #414d57;
+  --sel: #a195f0;
+  --on-ink: #12181c;
+  --shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  --s-dc: #3987e5;
+  --s-col: #d95926;
+  --s-mv: #199e70;
+  --s-loss: #c98500;
+  --s-trench: #d55181;
+  --s-equip: #0ca30c;
+  --s-cu: #e66767;
+  --s-al: #9085e9;
+  --warn: #fab219;
+  --crit: #d03b3b;
+  --map-bg: #0e1215;
+  --map-site: #171c20;
+  --map-road: #20272d;
+  --table: #2f3942;
+  --zone-1: #2c3742;
+  --zone-2: #3c372b;
+  --zone-3: #2a3b31;
+  --zone-4: #3a303c;
+  --zone-5: #373a2a;
+  --zone-6: #27393e;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 13.5px;
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+  word-break: keep-all; /* 한글은 어절 단위로 줄바꿈 */
+  overflow-wrap: anywhere;
+}
+[hidden] {
+  display: none !important;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+:focus-visible {
+  outline: 2px solid var(--sel);
+  outline-offset: 2px;
+}
+h1,
+h2,
+h3,
+p,
+ul,
+figure {
+  margin: 0;
+}
+
+#app {
+  max-width: 1720px;
+  margin: 0 auto;
+  padding-block: 14px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── 머리 ── */
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.brand {
+  min-width: 0;
+  flex: 1 1 420px;
+}
+.brand h1 {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+.lede {
+  margin-top: 4px;
+  max-width: 68ch;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.data {
+  position: relative;
+  flex: 0 0 auto;
+}
+.data > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 6px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  background: var(--surface);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.data > summary::-webkit-details-marker {
+  display: none;
+}
+.data[open] > summary {
+  border-color: var(--ink);
+}
+.data-body {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  width: min(440px, calc(100vw - 32px));
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.file {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.file input {
+  max-width: 100%;
+  font-size: 12px;
+}
+
+/* ── 시나리오 ── */
+.scn-bar {
+  min-width: 0;
+}
+.scn {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.scn-tab {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.scn-tab.on {
+  border-color: var(--ink);
+  box-shadow: inset 0 -2px 0 var(--ink);
+}
+.scn-name {
+  border: 0;
+  background: none;
+  padding: 6px 11px;
+  cursor: pointer;
+  max-width: 34ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.scn-tab.on .scn-name {
+  color: var(--ink);
+  font-weight: 600;
+}
+.scn-tab input {
+  border: 0;
+  background: var(--surface);
+  padding: 6px 10px;
+  width: 24ch;
+  max-width: 60vw;
+}
+.scn-act {
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: none;
+  padding: 0 9px;
+  font-size: 12px;
+  color: var(--ink-3);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.scn-act:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+.scn-act.danger,
+.btn.danger {
+  background: var(--crit);
+  color: #fff;
+  border-color: var(--crit);
+}
+
+.fatal {
+  padding: 10px 12px;
+  border: 1px solid var(--crit);
+  border-radius: 3px;
+  background: var(--surface);
+}
+
+/* ── 작업 영역 ── */
+.work {
+  display: grid;
+  grid-template-columns: minmax(290px, 344px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.params {
+  position: sticky;
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  min-width: 0;
+}
+.params-h {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
+  padding: 9px 12px 7px;
+  border-bottom: 1px solid var(--line);
+}
+@media (max-width: 900px) {
+  .work {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .work > *,
+  .stage > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .stage {
+    display: contents;
+  }
+  .mapcard {
+    order: 1;
+  }
+  .kpis {
+    order: 2;
+  }
+  .warnings {
+    order: 3;
+  }
+  .params {
+    order: 4;
+    position: static;
+    max-height: none;
+    width: 100%;
+  }
+  .tabs {
+    order: 5;
+  }
+  .panel {
+    order: 6;
+  }
+  .data {
+    flex: 1 1 100%;
+  }
+  .data-body {
+    position: static;
+    width: auto;
+    margin-top: 6px;
+    box-shadow: none;
+  }
+}
+
+/* ── 입력 패널 ── */
+.sec {
+  border-bottom: 1px solid var(--line);
+}
+.sec:last-child {
+  border-bottom: 0;
+}
+.sec-head {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 9px 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.sec-head::-webkit-details-marker {
+  display: none;
+}
+.sec-head::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--ink-3);
+  border-bottom: 1.5px solid var(--ink-3);
+  transform: translateY(-2px) rotate(-45deg);
+}
+.sec[open] > .sec-head::before {
+  transform: translateY(-3px) rotate(45deg);
+}
+.sec-title {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sec-sum {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
+  color: var(--ink-3);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sec-body {
+  padding: 2px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sec-adv > summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  padding: 4px 0;
+}
+.sec-adv-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+}
+.f {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 148px;
+  gap: 8px;
+  align-items: center;
+  min-height: 28px;
+}
+.f-wide {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+.f-l {
+  color: var(--ink-2);
+  font-size: 12.5px;
+  min-width: 0;
+}
+.f-l[title] {
+  text-decoration: underline dotted var(--line-2);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+.f-c {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.f-u {
+  flex: 0 0 auto;
+  min-width: 2.4em;
+  color: var(--ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+input[type='number'],
+input[type='text'],
+select,
+textarea {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 2px 7px;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+}
+input[type='number'] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+select {
+  padding-right: 2px;
+}
+textarea {
+  height: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: var(--ink-3);
+}
+.f-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}
+.f-check input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+.f-seg {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: stretch;
+}
+.seg {
+  display: flex;
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.seg-b {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 4px 4px;
+  border: 0;
+  border-left: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.seg-b:first-child {
+  border-left: 0;
+}
+.seg-b.on {
+  background: var(--ink);
+  color: var(--on-ink);
+  font-weight: 500;
+}
+.f-with-range {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+input[type='range'] {
+  width: 100%;
+  accent-color: var(--ink);
+  margin: 0;
+}
+.f-group {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.f-readout {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.f-msg {
+  color: var(--ink-2);
+  font-size: 12px;
+  min-height: 1em;
+}
+.f-custom {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.coords > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  padding: 2px 0 4px;
+}
+.coords {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 2px;
+}
+
+/* ── 버튼 ── */
+.btn {
+  padding: 5px 11px;
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  background: var(--surface);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:hover {
+  border-color: var(--ink);
+}
+.btn.small {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+.btn.primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
+  font-weight: 500;
+}
+.btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.linkish {
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  font-weight: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+  white-space: normal;
+  text-align: right;
+}
+
+/* ── 배선도 ── */
+.mapcard {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+.map-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+}
+.tool-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tool-hint {
+  flex: 1 1 100%;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.chip {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chip.on {
+  color: var(--ink);
+  border-color: var(--ink-2);
+  background: var(--surface-2);
+}
+.chip:not(.on) .ln {
+  opacity: 0.35;
+}
+.chip.sq {
+  color: var(--ink);
+  min-width: 26px;
+  justify-content: center;
+}
+.chip.sq.on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
+}
+.ln {
+  display: inline-block;
+  width: 16px;
+  height: 2px;
+  flex: 0 0 auto;
+}
+.ln.thick {
+  height: 3.5px;
+}
+.inspect {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+.inspect-t {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.inspect-a {
+  display: flex;
+  gap: 6px;
+}
+.dot {
+  margin: 0 6px;
+  color: var(--ink-3);
+}
+.map {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  aspect-ratio: 16 / 10;
+  min-height: 300px;
+  max-height: min(74dvh, 820px);
+  background: var(--map-bg);
+  border-block: 1px solid var(--line);
+}
+.map-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+.map-canvas:active {
+  cursor: grabbing;
+}
+.map-canvas:focus-visible {
+  outline-offset: -3px;
+}
+.map-tip,
+.chart-tip {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+  min-width: 150px;
+  max-width: min(300px, 80vw);
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.tip-t {
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+.tip-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.tip-v {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tip-k {
+  color: var(--ink-2);
+}
+.tip-row.total {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.tip-n {
+  margin-top: 4px;
+  color: var(--ink-3);
+}
+.key {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 12px;
+  height: 2px;
+  align-self: center;
+}
+.titleblock {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.tb-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.lg {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.mk {
+  display: inline-block;
+  flex: 0 0 auto;
+}
+.mk.st {
+  width: 9px;
+  height: 9px;
+  background: var(--ink);
+}
+.mk.ss {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: var(--s-mv);
+  box-shadow: inset 0 0 0 2px var(--surface);
+}
+.mk.dv {
+  width: 5px;
+  height: 5px;
+  background: var(--ink-2);
+}
+.tb-cells {
+  display: flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--line-2);
+  border-right: 0;
+  border-bottom: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+.tb-cell {
+  display: flex;
+  flex-direction: column;
+  padding: 3px 10px 4px;
+  border-right: 1px solid var(--line-2);
+  border-bottom: 1px solid var(--line-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.tb-l {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
+}
+.tb-v {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 핵심 수치 ── */
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 14px 12px;
+  margin: 0 -1px -1px 0;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.kpi-l {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.kpi-v {
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.kpi-u {
+  margin-left: 4px;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--ink-2);
+  letter-spacing: 0;
+}
+.kpi-sep {
+  margin: 0 6px;
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.kpi-n {
+  font-size: 12px;
+  color: var(--ink-3);
+  line-height: 1.45;
+}
+.split {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  margin: 3px 0 2px;
+}
+.split i {
+  display: block;
+  min-width: 2px;
+  border-radius: 3px;
+}
+.kpi-keys {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 12px;
+}
+.kpi-keys li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.kpi-keys .k {
+  color: var(--ink-2);
+  flex: 1 1 auto;
+}
+.kpi-keys .v {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sw {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+/* ── 경고 ── */
+.warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.warn {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.warn strong {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.warn-i {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--warn);
+  color: #12181c;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  transform: translateY(2px);
+}
+.warn.crit .warn-i {
+  background: var(--crit);
+  color: #fff;
+}
+
+/* ── 탭 · 패널 ── */
+.tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--line-2);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.tab {
+  flex: 0 0 auto;
+  padding: 8px 12px 7px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tab:hover {
+  color: var(--ink);
+}
+.tab.on {
+  color: var(--ink);
+  font-weight: 600;
+  border-bottom-color: var(--ink);
+}
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+.panel-lede {
+  flex: 1 1 320px;
+  max-width: 72ch;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.h3 {
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-items: flex-end;
+  width: 100%;
+}
+.filter {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--ink-2);
+  min-width: 0;
+  flex: 0 1 190px;
+}
+.filter.grow {
+  flex: 1 1 220px;
+}
+.export {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+}
+.status {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.csv-fallback {
+  flex: 1 1 100%;
+}
+.empty {
+  padding: 22px 12px;
+  color: var(--ink-3);
+  border: 1px dashed var(--line-2);
+  border-radius: 4px;
+  text-align: center;
+}
+.tbl-wrap {
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.tbl th,
+.tbl td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+.tbl thead th {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+  background: var(--surface-2);
+  border-bottom-color: var(--line-2);
+}
+.tbl tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.tbl .r {
+  text-align: right;
+}
+.th-u {
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.tbl tr.sub > * {
+  color: var(--ink-2);
+  background: var(--surface-2);
+}
+.tbl tfoot td {
+  font-weight: 600;
+  border-top: 1px solid var(--line-2);
+  border-bottom: 0;
+}
+.cat {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-weight: 500;
+}
+.tbl tr.pick {
+  cursor: pointer;
+}
+.tbl tr.pick:hover > * {
+  background: var(--surface-2);
+}
+.tbl tr.on > *,
+.tbl td.on,
+.tbl th.on {
+  background: var(--inset);
+}
+.tbl tr.first > * {
+  border-top: 1px solid var(--line-2);
+}
+.tbl td.path {
+  white-space: normal;
+  min-width: 16ch;
+  max-width: 34ch;
+  color: var(--ink-2);
+}
+.tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+  font-size: 10.5px;
+  color: var(--ink-2);
+  vertical-align: 1px;
+}
+.tag.on {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.tag.crit {
+  border-color: var(--crit);
+  color: var(--ink);
+}
+.cmp tbody th {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.cmp tr.grp th {
+  padding-top: 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  background: var(--surface);
+}
+.cmp tr.strong > * {
+  font-weight: 600;
+  color: var(--ink);
+}
+.cmp thead th {
+  white-space: normal;
+  min-width: 13ch;
+  vertical-align: bottom;
+}
+.best {
+  margin-right: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  font-size: 10.5px;
+  font-weight: 500;
+  vertical-align: 1px;
+}
+.delta {
+  display: inline-block;
+  min-width: 5.2ch;
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.db input {
+  width: 9.5em;
+  height: 24px;
+}
+.db tr.used > td:first-child {
+  font-weight: 600;
+}
+.approx {
+  margin-left: 2px;
+  color: var(--ink-3);
+}
+.db-ref {
+  font-size: 12px;
+  color: var(--ink-3);
+  line-height: 1.6;
+  max-width: 90ch;
+}
+.notes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: 6px 28px;
+  max-width: 1200px;
+}
+.notes ul {
+  padding-left: 1.1em;
+  margin-top: 4px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.notes li + li {
+  margin-top: 3px;
+}
+
+/* ── 차트 ── */
+.chart {
+  position: relative;
+  padding: 10px 12px 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  min-width: 0;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.legend-i {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.chart-scroll {
+  overflow-x: auto;
+}
+.chart-panels {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  width: max-content;
+}
+.chart-panel figcaption {
+  padding-left: 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.chart-panel:first-child figcaption {
+  padding-left: 46px;
+}
+.chart-svg {
+  display: block;
+  font-family: var(--font);
+}
+.chart-svg .grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.chart-svg .axis {
+  stroke: var(--line-2);
+  stroke-width: 1;
+}
+.chart-svg .tick {
+  fill: var(--ink-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.chart-svg .xlabel {
+  fill: var(--ink-2);
+  font-size: 11.5px;
+}
+.chart-svg .xlabel.on {
+  fill: var(--ink);
+  font-weight: 700;
+  text-decoration: underline;
+}
+.chart-svg .mark {
+  fill: var(--ink);
+  font-size: 11px;
+  font-weight: 500;
+}
+.chart-svg .col {
+  outline: none;
+}
+.chart-svg .col:hover path,
+.chart-svg .col:focus path {
+  filter: brightness(1.12);
+}
+.chart-svg .col:focus-visible .hit {
+  stroke: var(--sel);
+  stroke-width: 1.5;
+}
+.chart-svg .col.pick {
+  cursor: pointer;
+}
+
+/* 가로 누적 막대 */
+.hbar {
+  display: grid;
+  grid-template-columns: fit-content(min(34%, 240px)) minmax(0, 1fr);
+  gap: 8px 12px;
+  padding: 4px 0 2px;
+}
+.hbar-row {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  outline: none;
+}
+.hbar-row.pick {
+  cursor: pointer;
+}
+.hbar-l {
+  font-size: 12.5px;
+  color: var(--ink-2);
+  text-align: right;
+  line-height: 1.35;
+}
+.hbar-row.current .hbar-l {
+  color: var(--ink);
+  font-weight: 600;
+}
+.hbar-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 24px;
+  min-width: 0;
+}
+.hbar-track b {
+  display: block;
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  height: 16px;
+  min-width: 1px;
+}
+.hbar-track b.end {
+  border-radius: 0 4px 4px 0;
+}
+.hbar-row:hover b,
+.hbar-row:focus b {
+  filter: brightness(1.12);
+}
+.hbar-row:focus-visible .hbar-track {
+  outline: 2px solid var(--sel);
+  outline-offset: 2px;
+}
+.hbar-v {
+  position: relative;
+  z-index: 1;
+  margin-left: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hbar-v .best {
+  margin: 0 0 0 6px;
+}
+.hbar-grid,
+.hbar-axis {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 1px;
+  background: var(--line);
+}
+.hbar-axis {
+  background: var(--line-2);
+}
+.hbar-row.ticks .hbar-l {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.hbar-ticks {
+  position: relative;
+  height: 14px;
+  font-size: 11px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.hbar-ticks span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.hbar-ticks span:first-child {
+  transform: none;
+}
+
+/* 비교 탭의 배선도 미리보기 */
+.minimaps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 10px;
+}
+.minimap {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+  cursor: pointer;
+  min-width: 0;
+}
+.minimap.on {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.minimap:hover {
+  border-color: var(--ink-2);
+}
+.minimap-h {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.minimap-h strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.map.mini {
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: 16 / 10;
+  border-bottom: 0;
+}
+.map-canvas.static {
+  cursor: inherit;
+  pointer-events: none;
+}
+
+</style>
+</head>
+<body>
+<div id="app"><p style="padding:24px">배선 비교기를 불러오는 중입니다. 화면이 계속 비어 있으면 브라우저의 자바스크립트 설정을 확인하세요.</p></div>
+<script>
+(()=>{function Ce(n){let t=0;for(let s=0,e=n.length;s<e;s++){let a=n[s],o=n[(s+1)%e];t+=a[0]*o[1]-o[0]*a[1]}return t/2}function Ze(n){let t=n.map(s=>[Number(s[0]),Number(s[1])]);return Ce(t)<0?t.reverse():t}function Qe(n){let t=1/0,s=1/0,e=-1/0,a=-1/0;for(let[o,c]of n)o<t&&(t=o),o>e&&(e=o),c<s&&(s=c),c>a&&(a=c);return{minX:t,minY:s,maxX:e,maxY:a}}function nn(n,t,s){let e=!1;for(let a=0,o=s.length-1;a<s.length;o=a++){let c=s[a][0],d=s[a][1],i=s[o][0],r=s[o][1];d>t!=r>t&&n<(i-c)*(t-d)/(r-d)+c&&(e=!e)}return e}function an(n,t,s,e,a,o){let c=a-s,d=o-e,i=c*c+d*d,r=i>0?((n-s)*c+(t-e)*d)/i:0;return r<0?r=0:r>1&&(r=1),Math.hypot(n-(s+r*c),t-(e+r*d))}function on(n,t,s){let e=1/0;for(let a=0,o=s.length;a<o;a++){let c=s[a],d=s[(a+1)%o],i=an(n,t,c[0],c[1],d[0],d[1]);i<e&&(e=i)}return e}function ts(n,t){let s=[];for(let e=0,a=n.length;e<a;e++){let[o,c]=n[e],[d,i]=n[(e+1)%a];(c<=t&&i>t||i<=t&&c>t)&&s.push({v:o+(t-c)/(i-c)*(d-o),edge:e})}return s.sort((e,a)=>e.v-a.v),s}function es(n,t){let s=[];for(let e=0,a=n.length;e<a;e++){let[o,c]=n[e],[d,i]=n[(e+1)%a];(o<=t&&d>t||d<=t&&o>t)&&s.push({v:c+(t-o)/(d-o)*(i-c),edge:e})}return s.sort((e,a)=>e.v-a.v),s}function ss(n,t,s,e,a,o=0){let c=Math.max(1,Math.ceil((e-t)/8)),d=Math.max(1,Math.ceil((a-s)/8)),i=1e-6,r=(u,h)=>nn(u,h,n)&&(o<=0||on(u,h,n)>=o-i);for(let u=0;u<=c;u++){let h=t+(e-t)*u/c;if(!r(h,s)||!r(h,a))return!1}for(let u=1;u<d;u++){let h=s+(a-s)*u/d;if(!r(t,h)||!r(e,h))return!1}for(let[u,h]of n)if(u>t-o+i&&u<e+o-i&&h>s-o+i&&h<a+o-i)return!1;return!0}function ns(n){let t=n.module,s=n.table,e=n.layout,a=Math.max(1,Math.round(s.tiers)),o=Math.ceil(s.modulesPerString*s.stringsPerTable/a),c=s.orientation!=="landscape",d=c?t.width:t.length,i=c?t.length:t.width,r=.02,u=o*d+(o-1)*r,h=a*i+(a-1)*r,p=h*Math.cos(e.tilt*Math.PI/180),f=s.modulesPerString*t.watt/1e3,v=f*s.stringsPerTable,m=e.tablesPerBand*u+(e.tablesPerBand-1)*e.tableGap,y=e.rowsPerBlock*e.rowPitch,w=s.modulesPerString/Math.max(1,Math.round(a/s.stringsPerTable)||1)*d;return{along:o,tableLen:u,slant:h,tableDepth:p,stringKwp:f,tableKwp:v,bandW:m,blockH:y,stringSpan:Math.min(u,w),stringVmp:s.modulesPerString*t.vmp,gcr:h/e.rowPitch}}function ln(n,t,s){let e=n.layout,a=t.bandW+e.roadWidth,o=Math.min(6,Math.max(.15,Number(n.site.aspect)||1.5)),c=a/e.tablesPerBand*e.rowPitch*(1+e.roadWidth/t.blockH),d=s*c,i=Math.max(1,Math.round(Math.sqrt(d*o)/a)),r=i*e.tablesPerBand,u=Math.ceil(s/r),h=Math.ceil(u/e.rowsPerBlock),p=i*t.bandW+(i-1)*e.roadWidth,f=u*e.rowPitch+(h-1)*e.roadWidth,v=e.setback;return[[0,0],[p+2*v,0],[p+2*v,f+2*v],[0,f+2*v]]}function as(n){let t=ns(n),s=n.layout,e=Math.max(1,Math.round(s.dcMWp*1e3/t.tableKwp)),a=n.site.mode==="polygon"&&Array.isArray(n.site.polygon)&&n.site.polygon.length>=3,o=a?Ze(n.site.polygon):ln(n,t,e),c=Qe(o),d=s.setback,i=c.minX+d,r=c.minY+d,u=t.bandW+s.roadWidth,h=t.blockH+s.roadWidth,p=t.tableLen+s.tableGap,f=t.tableDepth/2,v=1e-6,m=0;for(;i+m*u+t.tableLen<=c.maxX-d+v;)m++;let y=0;for(;r+y*h+s.rowPitch<=c.maxY-d+v;)y++;m=Math.max(1,m),y=Math.max(1,y);let w=!a,k=[];for(let $=0;$<y;$++)for(let M=0;M<s.rowsPerBlock;M++){let C=r+$*h+(M+.5)*s.rowPitch;if(C+f>c.maxY-d+v)break;for(let I=0;I<m;I++){let P=i+I*u;for(let N=0;N<s.tablesPerBand;N++){let z=P+N*p,F=z+t.tableLen;if(F>c.maxX-d+v)break;!w&&!ss(o,z,C-f,F,C+f,d)||k.push({x0:z,x1:F,y:C,band:I,col:N,row:$*s.rowsPerBlock+M,block:$})}}}let g=k.length;(w||n.site.capToTarget)&&k.length>e&&(k.length=e);let T=[];for(let $=1;$<m;$++)T.push(i+$*u-s.roadWidth/2);let S=[];for(let $=1;$<y;$++)S.push(r+$*h-s.roadWidth/2);return{poly:o,bbox:c,area:Math.abs(Ce(o)),dims:t,tables:k,roadsV:T,roadsH:S,nBands:m,nBlocks:y,targetTables:e,fitTables:g}}function rn(n,t){return n.inverter.type==="central"?Math.max(1,Math.round(n.inverter.combinerStrings)):Math.max(1,Math.round(n.inverter.ratedKw*n.inverter.dcAcRatio/t.stringKwp))}function os(n,t){let{tables:s,dims:e}=t,a=n.table.stringsPerTable,o=rn(n,e),c=o/a,d=n.layout.rowPitch/(e.tableLen+n.layout.tableGap),i=Math.min(n.layout.tablesPerBand,Math.max(1,Math.round(Math.sqrt(c*d)))),r=Math.ceil(n.layout.tablesPerBand/i),u=s.map((g,T)=>T),h=g=>g.band*r+Math.floor(g.col/i);u.sort((g,T)=>{let S=s[g],$=s[T],M=h(S),C=h($);return M!==C?M-C:S.row!==$.row?M%2===0?S.row-$.row:$.row-S.row:S.col-$.col});let p=s.length*a,f=Math.max(1,Math.ceil(p/o)),v=[],m=new Int32Array(s.length).fill(-1),y=0,w=s.length?a:0,k=0;for(let g=0;g<f;g++){let T=Math.round((g+1)*p/f)-k,S={id:g,strings:0,tables:[],cx:0,cy:0},$=T;for(;$>0&&y<u.length;){let I=Math.min($,w),P=u[y];S.tables.push({t:P,n:I}),(m[P]<0||I*2>a)&&(m[P]=g),$-=I,w-=I,S.strings+=I,w===0&&(y++,w=a)}k+=S.strings;let M=0,C=0;for(let I of S.tables){let P=s[I.t];M+=(P.x0+P.x1)/2*I.n,C+=P.y*I.n}S.cx=S.strings?M/S.strings:0,S.cy=S.strings?C/S.strings:0,S.strings>0&&v.push(S)}return{K:o,stripW:i,groups:v,tableGroup:m}}var ie=class{constructor(t=256){this.k=new Float64Array(t),this.v=new Int32Array(t),this.n=0,this.topKey=0}push(t,s){if(this.n===this.k.length){let c=new Float64Array(this.n*2),d=new Int32Array(this.n*2);c.set(this.k),d.set(this.v),this.k=c,this.v=d}let e=this.k,a=this.v,o=this.n++;for(;o>0;){let c=o-1>>1;if(e[c]<=t)break;e[o]=e[c],a[o]=a[c],o=c}e[o]=t,a[o]=s}pop(){let t=this.k,s=this.v,e=s[0];this.topKey=t[0];let a=--this.n;if(a>0){let o=t[a],c=s[a],d=0;for(;;){let i=2*d+1;if(i>=a||(i+1<a&&t[i+1]<t[i]&&i++,t[i]>=o))break;t[d]=t[i],s[d]=s[i],d=i}t[d]=o,s[d]=c}return e}};var Kt=.001,le=class n{constructor(){this.nx=[],this.ny=[],this.lines=[],this.links=[],this._csr=null}get nodeCount(){return this.nx.length}addNode(t,s){return this.nx.push(t),this.ny.push(s),this._csr=null,this.nx.length-1}addLine(t,s,e,a,o,c=-1,d=-1){let i=Math.hypot(e-t,a-s);return c<0&&(c=this.addNode(t,s)),d<0&&(d=this.addNode(e,a)),this.lines.push({ax:t,ay:s,bx:e,by:a,len:i,kind:o,pts:[{t:0,id:c},{t:i,id:d}]}),this._csr=null,this.lines.length-1}attach(t,s,e=-1){let a=this.lines[t];s<0?s=0:s>a.len&&(s=a.len);let o=a.pts,c=0,d=o.length;for(;c<d;){let r=c+d>>1;o[r].t<s?c=r+1:d=r}let i=-1;if(c<o.length&&o[c].t-s<=Kt?i=c:c>0&&s-o[c-1].t<=Kt&&(i=c-1),i>=0){let r=o[i].id;return e>=0&&e!==r?(this.links.push([r,e]),this._csr=null,e):r}if(e<0){let r=a.len>0?s/a.len:0;e=this.addNode(a.ax+(a.bx-a.ax)*r,a.ay+(a.by-a.ay)*r)}return o.splice(c,0,{t:s,id:e}),this._csr=null,e}project(t,s,e){let a=this.lines[t];if(a.len<=0)return 0;let o=((s-a.ax)*(a.bx-a.ax)+(e-a.ay)*(a.by-a.ay))/a.len;return o<0?0:o>a.len?a.len:o}pointAt(t,s){let e=this.lines[t],a=e.len>0?s/e.len:0;return[e.ax+(e.bx-e.ax)*a,e.ay+(e.by-e.ay)*a]}nearest(t,s,e){let a=null;for(let o=0;o<this.lines.length;o++){let c=this.lines[o];if(e&&!e.includes(c.kind))continue;let d=this.project(o,t,s),[i,r]=this.pointAt(o,d),u=Math.hypot(i-t,r-s);(!a||u<a.d)&&(a={li:o,t:d,x:i,y:r,d:u})}return a}crossingsAtY(t,s){let e=[];for(let a=0;a<this.lines.length;a++){let o=this.lines[a];if(!s.includes(o.kind))continue;let c=o.ay,d=o.by;if(c!==d&&(c<=t&&d>=t||d<=t&&c>=t)){let i=(t-c)/(d-c);e.push({x:o.ax+i*(o.bx-o.ax),li:a,t:i*o.len})}}return e.sort((a,o)=>a.x-o.x),e}nodesOn(t){let s=new Set;for(let e of this.lines)if(t.includes(e.kind))for(let a of e.pts)s.add(a.id);return Array.from(s)}_build(){let t=this.nx.length,s=[],e=[],a=[];for(let u of this.lines){let h=u.pts;for(let p=0;p+1<h.length;p++)h[p].id!==h[p+1].id&&(s.push(h[p].id),e.push(h[p+1].id),a.push(h[p+1].t-h[p].t))}for(let[u,h]of this.links)s.push(u),e.push(h),a.push(0);let o=s.length,c=new Int32Array(t+1);for(let u=0;u<o;u++)c[s[u]+1]++,c[e[u]+1]++;for(let u=0;u<t;u++)c[u+1]+=c[u];let d=c.slice(0,t),i=new Int32Array(2*o),r=new Float64Array(2*o);for(let u=0;u<o;u++){let h=d[s[u]]++;i[h]=e[u],r[h]=a[u],h=d[e[u]]++,i[h]=s[u],r[h]=a[u]}return this._csr={start:c,to:i,w:r,n:t},this._csr}dijkstra(t){let{start:s,to:e,w:a,n:o}=this._csr||this._build(),c=new Float64Array(o).fill(1/0),d=new Int32Array(o).fill(-1),i=new ie(256);for(c[t]=0,i.push(0,t);i.n>0;){let r=i.pop(),u=i.topKey;if(!(u>c[r]))for(let h=s[r];h<s[r+1];h++){let p=e[h],f=u+a[h];f<c[p]&&(c[p]=f,d[p]=r,i.push(f,p))}}return{dist:c,prev:d}}pathTo(t,s){let e=[s],a=s,o=this.nx.length+1;for(;t[a]>=0&&o-- >0;)a=t[a],e.push(a);return e}distAt(t,s,e){let a=this.lines[s].pts,o=0,c=a.length;for(;o<c;){let h=o+c>>1;a[h].t<e?o=h+1:c=h}o>=a.length&&(o=a.length-1);let d=a[o],i=o>0?a[o-1]:d,r=t[d.id]+Math.abs(d.t-e),u=t[i.id]+Math.abs(e-i.t);return r<=u?{d:r,via:d.id,a:i.id,b:d.id,ext:Math.abs(d.t-e)}:{d:u,via:i.id,a:i.id,b:d.id,ext:Math.abs(e-i.t)}}clone(){let t=new n;return t.nx=this.nx.slice(),t.ny=this.ny.slice(),t.lines=this.lines.map(s=>({...s,pts:s.pts.map(e=>({t:e.t,id:e.id}))})),t.links=this.links.map(s=>[s[0],s[1]]),t}};var Le=["perim","v","h"];function is(n){let t=new le,s=n.poly,e=s.length,a=s.map(([i,r])=>t.addNode(i,r)),o=[];for(let i=0;i<e;i++){let r=s[i],u=s[(i+1)%e];o.push(t.addLine(r[0],r[1],u[0],u[1],"perim",a[i],a[(i+1)%e]))}let c=(i,r,u)=>t.attach(o[i],Math.hypot(r-s[i][0],u-s[i][1])),d=[];for(let i of n.roadsV){let r=es(s,i);for(let u=0;u+1<r.length;u+=2){let h=r[u],p=r[u+1];if(p.v-h.v<1)continue;let f=t.addLine(i,h.v,i,p.v,"v",c(h.edge,i,h.v),c(p.edge,i,p.v));d.push({li:f,x:i,y0:h.v,y1:p.v})}}for(let i of n.roadsH){let r=ts(s,i);for(let u=0;u+1<r.length;u+=2){let h=r[u],p=r[u+1];if(p.v-h.v<1)continue;let f=t.addLine(h.v,i,p.v,i,"h",c(h.edge,h.v,i),c(p.edge,p.v,i));for(let v of d)if(v.x>h.v+Kt&&v.x<p.v-Kt&&i>v.y0+Kt&&i<v.y1-Kt){let m=t.attach(v.li,i-v.y0);t.attach(f,v.x-h.v,m)}}}return t}function ls(n,t){let s=t.bbox,e=(s.minX+s.maxX)/2,a=(s.minY+s.maxY)/2;switch(n.preset){case"N":return[e,s.maxY];case"E":return[s.maxX,a];case"W":return[s.minX,a];case"SW":return[s.minX,s.minY];case"SE":return[s.maxX,s.minY];case"NW":return[s.minX,s.maxY];case"NE":return[s.maxX,s.maxY];case"C":{let o=0,c=0;for(let i of t.tables)o+=(i.x0+i.x1)/2,c+=i.y;let d=t.tables.length||1;return[o/d,c/d]}case"custom":return[Number(n.x)||0,Number(n.y)||0];default:return[e,s.minY]}}function Pe(n,t,s){let e=n.nearest(t,s,Le),a=n.attach(e.li,e.t);return{node:a,x:n.nx[a],y:n.ny[a]}}function rs(n,t,s,e){let a=n.inverter.placement,{tables:o}=t,c=new Map,d=u=>{let h=Math.round(u*1e3),p=c.get(h);return p||(p=e.crossingsAtY(u,["v","perim"]),c.set(h,p)),p},i=new Map,r=[];for(let u of s.groups){let h=-1,p=1/0;for(let g of u.tables){let T=o[g.t],S=Math.abs((T.x0+T.x1)/2-u.cx)+Math.abs(T.y-u.cy);S<p&&(p=S,h=g.t)}let f=o[h],v=re(d(f.y),f.x0,f.x1),m,y,w,k=-1;if(a==="center"){m=Math.abs(u.cx-f.x0)<=Math.abs(u.cx-f.x1)?f.x0:f.x1,w=Math.abs(m-v.west.x)<=Math.abs(m-v.east.x)?v.west.x:v.east.x;let g=`${Math.round(f.y*1e3)}|${Math.round(v.west.x*1e3)}`,T=i.get(g);if(!T){let S=e.attach(v.west.li,v.west.t),$=e.attach(v.east.li,v.east.t);T={li:e.addLine(v.west.x,f.y,v.east.x,f.y,"row",S,$),x0:v.west.x},i.set(g,T)}y=e.attach(T.li,m-T.x0)}else{let g=Math.abs(u.cx-v.west.x)<=Math.abs(u.cx-v.east.x)?v.west:v.east;m=g.x,w=g.x,k=g.li,y=e.attach(g.li,g.t)}r.push({id:u.id,x:m,y:f.y,rx:w,li:k,node:y,strings:u.strings,tables:u.tables})}return{devices:r,crossAt:d}}function re(n,t,s){let e=null,a=null;for(let o of n)if(o.x<=t+1e-6)e=o;else if(o.x>=s-1e-6){a=o;break}return e||(e=a||n[0]),a||(a=e||n[n.length-1]),{west:e,east:a}}var cn=900;function dn(n,t,s){if(t.length<=s)return t;let e=10;for(;;){let a=new Map;for(let o of t){let c=`${Math.floor(n.nx[o]/e)},${Math.floor(n.ny[o]/e)}`;a.has(c)||a.set(c,o)}if(a.size<=s)return Array.from(a.values());e*=1.4}}function ds(n,t,s){let e=is(t),{devices:a,crossAt:o}=rs(n,t,s,e),c=dn(e,e.nodesOn(Le),cn),d=a.length,i=c.length,r=new Array(d);if(d<=i)for(let u=0;u<d;u++){let h=e.dijkstra(a[u].node).dist,p=new Float32Array(i);for(let f=0;f<i;f++)p[f]=h[c[f]];r[u]=p}else{for(let u=0;u<d;u++)r[u]=new Float32Array(i);for(let u=0;u<i;u++){let h=e.dijkstra(c[u]).dist;for(let p=0;p<d;p++)r[p][u]=h[a[p].node]}}return{net:e,devices:a,cand:c,D:r,crossAt:o}}function us(n,t,s=1/0){let{devices:e}=t,a=e.length,o=Math.max(1,Math.min(a,n.station.count)),c=ps(a,o,(n.station.balanceTol||0)/100),d=[cs(a,o,null),cs(a,o,un(e)),pn(e,o)];if(o>1&&a<=1200){let r=f=>e.reduce((v,m,y)=>f(m)<f(e[v])?y:v,0),u=e.reduce((f,v)=>f+v.x,0)/a,h=e.reduce((f,v)=>f+v.y,0)/a,p=new Set([r(f=>f.x+f.y),r(f=>-f.x-f.y),r(f=>f.x-f.y),r(f=>f.y-f.x),r(f=>Math.abs(f.x-u)+Math.abs(f.y-h))]);for(let f of p)d.push(hn(t,o,f))}let i=null;for(let r of d){let u=fn(t,o,r,s,c);(!i||u.cost<i.cost-1e-6)&&(i=u)}return mn(i,t)}function ps(n,t,s){let e=n/t,a=Math.max(Math.ceil(e),Math.floor(e*(1+s)+1e-9)),o=Math.max(1,Math.min(Math.floor(e),Math.ceil(e*(1-s)-1e-9)));return{cap:a,minSize:o}}function cs(n,t,s){let e=new Int32Array(n);for(let a=0;a<n;a++)e[s?s[a]:a]=Math.min(t-1,Math.floor(a*t/n));return e}function un(n){let t=Array.from(new Set(n.map(a=>Math.round(a.rx)))).sort((a,o)=>a-o),s=new Map(t.map((a,o)=>[a,o])),e=n.map((a,o)=>o);return e.sort((a,o)=>{let c=s.get(Math.round(n[a].rx)),d=s.get(Math.round(n[o].rx));return c!==d?c-d:c%2===0?n[a].y-n[o].y:n[o].y-n[a].y}),e}function pn(n,t){let s=n.length,e=Math.ceil(s/t),a=Math.floor(s/t),o=new Int32Array(s),c=0,d=(i,r)=>{if(r===1){for(let k of i)o[k]=c;c++;return}let u=1/0,h=-1/0,p=1/0,f=-1/0;for(let k of i){let g=n[k];g.x<u&&(u=g.x),g.x>h&&(h=g.x),g.y<p&&(p=g.y),g.y>f&&(f=g.y)}let v=h-u>=f-p;i.sort((k,g)=>v?n[k].x-n[g].x||n[k].y-n[g].y:n[k].y-n[g].y||n[k].x-n[g].x);let m=Math.floor(r/2),y=r-m,w=Math.round(i.length*m/r);w=Math.max(w,m*a,i.length-y*e),w=Math.min(w,m*e,i.length-y*a),d(i.slice(0,w),m),d(i.slice(w),y)};return d(n.map((i,r)=>r),t),o}function hn(n,t,s){let{devices:e,D:a}=n,o=e.length,c=a[0].length,d=m=>{let y=0;for(let w=1;w<c;w++)a[m][w]<a[m][y]&&(y=w);return y},i=[d(s)],r=new Float64Array(o);for(let m=0;m<o;m++)r[m]=a[m][i[0]];for(;i.length<t;){let m=0;for(let w=1;w<o;w++)r[w]>r[m]&&(m=w);let y=d(m);i.push(y);for(let w=0;w<o;w++)a[w][y]<r[w]&&(r[w]=a[w][y]);r[m]=-1}let u=Math.floor(o/t),h=Math.ceil(o/t),p=new Int32Array(o).fill(-1),f=new Int32Array(t),v=m=>{for(let y=0;y<6;y++){let w=[];for(let g=0;g<o;g++){if(p[g]>=0)continue;let T=-1,S=-1;for(let $=0;$<t;$++){if(f[$]>=m)continue;let M=a[g][i[$]];T<0||M<a[g][i[T]]?(S=T,T=$):(S<0||M<a[g][i[S]])&&(S=$)}T<0||w.push({d:g,s:T,regret:S<0?1/0:a[g][i[S]]-a[g][i[T]]})}if(!w.length)return;w.sort((g,T)=>T.regret-g.regret);let k=0;for(let g of w)f[g.s]>=m||(p[g.d]=g.s,f[g.s]++,k++);if(!k)return}};v(u),v(h);for(let m=0;m<o;m++){if(p[m]>=0)continue;let y=-1;for(let w=0;w<t;w++)f[w]<h&&(y<0||a[m][i[w]]<a[m][i[y]])&&(y=w);y<0&&(y=0),p[m]=y,f[y]++}return p}function fn(n,t,s,e=1/0,a=null){let{devices:o,D:c,cand:d}=n,i=o.length,r=d.length,{cap:u,minSize:h}=a||ps(i,t,0),p=o.map(S=>S.strings),f=Int32Array.from(s),v=Array.from({length:t},()=>[]);for(let S=0;S<i;S++)v[f[S]].push(S);let m=new Int32Array(t).fill(0),y=1e12,w=(S,$)=>{let M=c[S][$];return M<y?M<=e?p[S]*M:p[S]*M*M/e:y},k=(S,$,M)=>{let C=v[$];C.splice(C.indexOf(S),1),v[M].push(S),f[S]=M};for(let S=0;S<25;S++){let $=!1;for(let C=0;C<t;C++){let I=v[C];if(!I.length)continue;let P=m[C],N=1/0;for(let z=0;z<r;z++){let F=0;for(let R=0;R<I.length&&F<N;R++)F+=w(I[R],z);F<N&&(N=F,P=z)}P!==m[C]&&(m[C]=P,$=!0)}let M=!1;for(let C=0;C<80;C++){let I=!1;for(let P=0;P<i;P++){let N=f[P],z=w(P,m[N]);for(let F=0;F<t;F++){if(F===N)continue;let R=z-w(P,m[F]);if(R<=1e-6)continue;if(v[F].length<u&&v[N].length>h){k(P,N,F),I=!0;break}let ot=v[F],rt=-1,et=1e-6;for(let X=0;X<ot.length;X++){let J=ot[X],nt=R+w(J,m[F])-w(J,m[N]);nt>et&&(et=nt,rt=J)}if(rt>=0){k(P,N,F),k(rt,F,N),I=!0;break}}}if(!I)break;M=!0}if(!$&&!M)break}let g=new Set;for(let S=0;S<t;S++){if(g.has(m[S])&&r>g.size){let $=v[S],M=-1,C=1/0;for(let I=0;I<r;I++){if(g.has(I))continue;let P=0;for(let N=0;N<$.length&&P<C;N++)P+=w($[N],I);P<C&&(C=P,M=I)}M>=0&&(m[S]=M)}g.add(m[S])}let T=0;for(let S=0;S<i;S++)T+=w(S,m[f[S]]);return{N:t,assign:f,locIndex:m,cost:T}}function mn(n,t){let{net:s,cand:e}=t,a=n.N,o=Array.from({length:a},(p,f)=>f),c=p=>s.nx[e[n.locIndex[p]]],d=p=>s.ny[e[n.locIndex[p]]];o.sort((p,f)=>Math.floor(c(p)/150)-Math.floor(c(f)/150)||d(p)-d(f)||c(p)-c(f));let i=new Int32Array(a);o.forEach((p,f)=>i[p]=f);let r=Int32Array.from(n.assign,p=>i[p]),u=new Int32Array(a),h=new Int32Array(a);for(let p=0;p<a;p++)u[i[p]]=n.locIndex[p],h[i[p]]=e[n.locIndex[p]];return{N:a,assign:r,loc:h,locIndex:u,cost:n.cost}}function Lt(n,t,s,e){if(n.length===0)return 0;let a=t[n[0]];for(let o=0;o+1<n.length;o++)a+=s[n[o]][n[o+1]];return e&&(a+=t[n[n.length-1]]),a}function fs(n){let{d0:t,d:s,load:e,cap:a,topology:o}=n,c=t.length;if(c===0)return[];if(o==="radial")return t.map((m,y)=>[y]);let d=o==="loop",i=t.map((m,y)=>[y]),r=e.slice(),u=new Array(c).fill(0),h=m=>{let y=i[m];return t[y[0]]+u[m]+(d?t[y[y.length-1]]:0)};for(;;){let m=null;for(let P=0;P<i.length;P++){let N=i[P],z=[N[0],N[N.length-1]];for(let F=P+1;F<i.length;F++){if(r[P]+r[F]>a+1e-9)continue;let R=i[F],ot=[R[0],R[R.length-1]],rt=h(P)+h(F);for(let et=0;et<2;et++)for(let X=0;X<2;X++){let J=z[et],nt=ot[X],at=z[1-et],Vt=ot[1-X],Pt=d?t[at]+t[Vt]:Math.min(t[at],t[Vt]),Ft=u[P]+u[F]+s[J][nt]+Pt,ft=rt-Ft;ft>1e-6&&(!m||ft>m.saving)&&(m={a:P,b:F,ia:et,ib:X,saving:ft})}}}if(!m)break;let{a:y,b:w,ia:k,ib:g}=m,T=k===1?i[y]:i[y].slice().reverse(),S=g===0?i[w]:i[w].slice().reverse(),$=T.concat(S),M=s[T[T.length-1]][S[0]];!d&&t[$[$.length-1]]<t[$[0]]&&($=$.reverse());let C=u[y]+u[w]+M,I=r[y]+r[w];i=i.filter((P,N)=>N!==y&&N!==w),r=r.filter((P,N)=>N!==y&&N!==w),u=u.filter((P,N)=>N!==y&&N!==w),i.push($),r.push(I),u.push(C)}let p=m=>m.reduce((y,w)=>y+e[w],0),f=!0,v=0;for(;f&&v++<100;){f=!1;for(let m of i)for(let y=0;y<m.length-1;y++)for(let w=y+1;w<m.length;w++){let k=Lt(m,t,s,d);hs(m,y,w),Lt(m,t,s,d)<k-1e-6?f=!0:hs(m,y,w)}for(let m=0;m<i.length;m++)for(let y=0;y<i[m].length;y++){let w=i[m][y],k=!1;for(let g=0;g<i.length&&!k;g++){if(m!==g&&p(i[g])+e[w]>a+1e-9)continue;let T=i[m],S=T.slice(0,y).concat(T.slice(y+1)),$=m===g?S:i[g],M=Lt(T,t,s,d)+(m===g?0:Lt(i[g],t,s,d));for(let C=0;C<=$.length;C++){if(m===g&&C===y)continue;let I=$.slice(0,C).concat([w],$.slice(C));if(Lt(I,t,s,d)+(m===g?0:Lt(S,t,s,d))<M-1e-6){m===g?i[m]=I:(i[m]=S,i[g]=I),f=!0,k=!0;break}}}if(k&&(y=-1),i[m].length===0)break}i=i.filter(m=>m.length>0);for(let m=0;m<i.length;m++)for(let y=m+1;y<i.length;y++)for(let w=0;w<i[m].length;w++)for(let k=0;k<i[y].length;k++){let g=i[m][w],T=i[y][k];if(p(i[m])-e[g]+e[T]>a+1e-9||p(i[y])-e[T]+e[g]>a+1e-9)continue;let S=Lt(i[m],t,s,d)+Lt(i[y],t,s,d);i[m][w]=T,i[y][k]=g,Lt(i[m],t,s,d)+Lt(i[y],t,s,d)<S-1e-6?f=!0:(i[m][w]=g,i[y][k]=T)}}if(!d)for(let m of i)t[m[m.length-1]]<t[m[0]]&&m.reverse();return i.sort((m,y)=>t[m[0]]-t[y[0]]),i}function hs(n,t,s){for(;t<s;){let e=n[t];n[t]=n[s],n[s]=e,t++,s--}}function jt(n,t){return n.map((s,e)=>{let a={};for(let o of Object.keys(t))o==="r20"||o==="x"||o==="std"||o==="est"||(a[o]=t[o][e]);return{s,r20:t.r20[e],x:t.x?t.x[e]:0,amp:a,std:t.std?t.std.includes(s):!0,est:t.est?t.est.includes(s):!1}})}var kt={"pv-cu":{id:"pv-cu",label:"PV DC 1.5kV H1Z2Z2-K 1C (주석도금 동)",short:"H1Z2Z2-K",use:["dcString"],material:"Cu",neutralFrac:0,price:{m:.2,a:250,b:30},installs:{air:"기중 단독",adj:"표면 2조 인접"},ref:"EN 50618 표 A.3 · 주위 60℃, 도체 120℃",note:"도체저항은 IEC 60228 Class 5(주석도금) 20℃ 최대값.",sizes:jt([4,6,10,16,25,35],{r20:[5.09,3.39,1.95,1.24,.795,.565],air:[55,70,98,132,176,218],adj:[44,57,79,107,142,176],est:[25,35]})},"dc-fcv-cu":{id:"dc-fcv-cu",label:"DC 1.5kV F-CV 1C (동)",short:"F-CV DC",use:["dcString"],material:"Cu",neutralFrac:0,price:{m:.15,a:220,b:26},installs:{air:"기중",duct:"지중 관로",direct:"직매"},ref:"IEC 60364-5-52 표 B.52.3·B.52.12 · XLPE 90℃, 2부하도체",note:"국내 F-CV 1.5kV DC 전용 허용전류표는 확인하지 못해 IEC 표 값을 썼다.",sizes:jt([4,6,10,16,25,35],{r20:[4.61,3.08,1.83,1.15,.727,.524],air:[49,63,86,115,149,185],duct:[43,53,71,91,116,139],direct:[46,58,77,100,129,155]})},"lv-cu":{id:"lv-cu",label:"0.6/1kV F-CV · TFR-CV 1C (동)",short:"TFR-CV",use:["lv","dcMain"],material:"Cu",neutralFrac:0,price:{m:.15,a:300,b:12},installs:{duct:"지중 관로(D1)",direct:"직매(D2)",air:"기중 트레이"},ref:"IEC 60364-5-52 표 B.52.5·B.52.12 · XLPE 90℃, 3부하도체, 지중 20℃·2.5 K·m/W",note:"400㎟ 이상의 지중 허용전류는 IEC 표 범위 밖이라 외삽한 값이다.",sizes:jt([16,25,35,50,70,95,120,150,185,240,300,400,500,630],{r20:[1.15,.727,.524,.387,.268,.193,.153,.124,.0991,.0754,.0601,.047,.0366,.0283],x:[.1,.097,.094,.091,.088,.086,.084,.084,.083,.082,.081,.08,.079,.078],duct:[75,96,115,135,167,197,223,251,281,324,365,427,477,533],direct:[84,107,129,153,188,226,257,287,324,375,419,490,547,612],air:[100,135,169,207,268,328,383,444,510,607,703,823,946,1088],est:[400,500,630]})},"lv-al":{id:"lv-al",label:"0.6/1kV TFR-CV/AL 1C (알루미늄)",short:"TFR-CV/AL",use:["lv","dcMain"],material:"Al",neutralFrac:0,price:{m:.15,a:300,b:12},installs:{duct:"지중 관로(D1)",direct:"직매(D2)",air:"기중 트레이"},ref:"IEC 60364-5-52 표 B.52.5·B.52.13 · XLPE 90℃, 3부하도체, 지중 20℃·2.5 K·m/W",note:"400㎟ 이상의 지중 허용전류는 IEC 표 범위 밖이라 외삽한 값이다.",sizes:jt([16,25,35,50,70,95,120,150,185,240,300,400,500,630],{r20:[1.91,1.2,.868,.641,.443,.32,.253,.206,.164,.125,.1,.0778,.0605,.0469],x:[.1,.097,.094,.091,.088,.086,.084,.084,.083,.082,.081,.08,.079,.078],duct:[59,75,90,106,130,154,174,197,220,253,286,335,376,422],direct:[64,82,98,117,144,172,197,220,250,290,326,381,426,477],air:[77,103,129,159,206,253,296,343,395,471,547,633,729,840],est:[400,500,630]})},"mv-cu":{id:"mv-cu",label:"22.9kV CNCV-W · FR-CNCO-W 1C (동)",short:"CNCV-W",use:["mv"],material:"Cu",neutralFrac:1/3,price:{m:.15,a:6e3,b:25},installs:{duct:"지중 관로",direct:"직매(추정)"},ref:"제조사 자료 · 관로 1공 3조 삼각배열 1회선, 지중 25℃·1.0 K·m/W, 도체 90℃",note:"한전 표준 굵기는 60·200·325·600㎟. 직매 값은 공개 자료를 찾지 못해 관로 값의 1.1배로 잡았다. 리액턴스는 325·600㎟ 한전 선로정수를 기준으로 보간했다.",sizes:jt([60,100,150,200,250,325,400,500,600],{r20:[.305,.183,.122,.0915,.0739,.0568,.0462,.0369,.0308],x:[.18,.17,.165,.158,.154,.149,.142,.135,.128],duct:[220,287,354,408,448,496,531,557,579],direct:[242,316,389,449,493,546,584,613,637],std:[60,200,325,600]})},"mv-al":{id:"mv-al",label:"22.9kV TR-CNCE-W/AL 1C (알루미늄)",short:"TR-CNCE-W/AL",use:["mv"],material:"Al",neutralFrac:1/3,price:{m:.15,a:6e3,b:25},installs:{duct:"지중 관로(추정)",direct:"직매(추정)"},ref:"동 도체 관로 값에 도전율 차이(약 0.78배)를 적용한 추정",note:"표준 굵기 95·240·400㎟(ES-6145-0026). 허용전류는 공개 자료를 찾지 못한 추정값이므로 제조사 자료로 확인해야 한다.",sizes:jt([95,240,400],{r20:[.32,.125,.0778],x:[.17,.155,.142],duct:[215,340,415],direct:[237,374,457],est:[95,240,400]})}},Ht={dcString:{label:"DC 스트링",short:"DC",conductors:2},dcMain:{label:"DC 간선",short:"DC 간선",conductors:2},lv:{label:"저압 AC",short:"LV",conductors:3},mv:{label:"22.9kV",short:"MV",conductors:3}};function dt(n,t){let s=kt[n];if(s&&(!t||s.use.includes(t)))return s;for(let e of Object.keys(kt))if(kt[e].use.includes(t))return kt[e];return s||kt["lv-cu"]}function Ae(n){return Object.values(kt).filter(t=>t.use.includes(n))}function vn(n,t){let s=n.amp[t];if(s!=null)return s;let e=Object.keys(n.amp)[0];return e?n.amp[e]:0}function vs(n,t){return n.installs&&n.installs[t]?t:Object.keys(n.installs||{duct:""})[0]}function ce(n,t){let s=(n.neutralFrac||0)*t*8.89*.001;return n.material==="Al"?{cu:s,al:t*2.7*.001}:{cu:t*8.89*.001+s,al:0}}function Zt(n,t,s,e){let a=`${n.id}|${t}`;if(e&&Number.isFinite(Number(e[a]))&&e[a]!==""&&e[a]!==null)return Number(e[a]);let o=ce(n,t),c=o.cu*s.cuPrice+o.al*s.alPrice;return Math.round(c*(1+n.price.m)+n.price.a+n.price.b*t)}function bn(n,t,s){return n*(1+(t==="Al"?.00403:.00393)*(s-20))}function Ee(n,t,s,e,a){let o=bn(s.r20,t.material,a)*n.L/1e3/e,c=(s.x||0)*n.L/1e3/e,d,i;if(n.kind==="dc")d=2*n.I*o,i=2*n.I*n.I*o;else{let r=n.pf==null?1:n.pf,u=Math.sqrt(Math.max(0,1-r*r));d=Math.sqrt(3)*n.I*(o*r+c*u),i=3*n.I*n.I*o}return{vd:d,vdPct:d/n.V*100,lossW:i}}var ms=[1,1,.9,.8,.75,.7,.7,.65,.65,.6,.6,.6,.6];function yn(n){return ms[Math.min(Math.max(1,n),ms.length-1)]}var xn={Cu:50,Al:70};function Qt(n,t,s,e){let a=n.kind==="dc"?2:3,o=Math.max(1,s.maxParallel|0),c=xn[t.material]||50,d=(f,v)=>{let m=Ee(n,t,f,v,e.tempC),y=vn(f,s.install)*s.derate*v*yn(v),w=e.price(f.s);return{s:f.s,n:v,amp:y,vdPct:m.vdPct,lossW:m.lossW,okAmp:y>=n.Idesign-1e-9,okVd:m.vdPct<=s.vdLimit+1e-9,unitPrice:w,cost:w*v*a*n.L}},i=(f,v)=>!v||f.okAmp>v.okAmp||f.okAmp===v.okAmp&&f.vdPct<v.vdPct;if(s.mode==="fixed"){let f=t.sizes.find(m=>m.s>=s.size-1e-9)||t.sizes[t.sizes.length-1],v=null;for(let m=1;m<=o&&!(m>1&&f.s<c);m++){let y=d(f,m);if(y.okAmp&&y.okVd)return y;i(y,v)&&(v=y)}return v}let r=s.mode==="econ",u=null,h=1/0,p=null;for(let f=1;f<=o;f++)for(let v of t.sizes){if(v.s<s.minSize-1e-9||s.stdOnly&&!v.std||f>1&&v.s<c)continue;let m=d(v,f);if(m.okAmp&&m.okVd){if(!r)return m;let y=m.cost*(1+.1*(f-1))+m.lossW*e.lossValue;y<h-1e-9&&(h=y,u=m)}else i(m,p)&&(p=m)}return u||p||d(t.sizes[t.sizes.length-1],1)}function de(n){let t=n.discount/100,s=n.years,e=t>0?(1-Math.pow(1+t,-s))/t:s;return n.lossHours/1e3*n.energyPrice*e}var Ot={name:"기본안",site:{mode:"auto",aspect:1.6,polygon:null,preset:"",capToTarget:!0},layout:{dcMWp:100,rowPitch:9,tableGap:.5,tablesPerBand:10,rowsPerBlock:20,roadWidth:5,setback:8,tilt:20},module:{watt:620,length:2.465,width:1.134,vmp:46.4,imp:13.36,isc:14.2},table:{modulesPerString:26,stringsPerTable:2,tiers:2,orientation:"portrait"},inverter:{type:"string",ratedKw:320,maxKva:352,acVoltage:800,dcAcRatio:1.1,placement:"roadside",combinerStrings:24},station:{count:20,balanceTol:10,lvAtStation:15,overrides:{}},mv:{voltageKv:22.9,topology:"chain",feederMaxMva:15,pf:.99,substation:{preset:"S",x:0,y:0}},cables:{tempC:20,slack:1.05,dcString:{family:"pv-cu",mode:"min",size:6,minSize:6,maxParallel:1,install:"air",derate:.6,vdLimit:1.5,endAllow:3,returnRun:!1},dcMain:{family:"lv-al",mode:"min",size:300,minSize:95,maxParallel:4,install:"duct",derate:.8,vdLimit:1.5,endAllow:8},lv:{family:"lv-al",mode:"min",size:300,minSize:35,maxParallel:4,install:"duct",derate:.8,vdLimit:1.5,endAllow:8,margin:1},mv:{family:"mv-cu",mode:"min",size:325,minSize:60,maxParallel:2,install:"duct",derate:.85,vdLimit:1,endAllow:15,margin:1,taper:!0,stdOnly:!0},priceOverrides:{}},econ:{cuPrice:18e3,alPrice:4e3,energyPrice:160,lossHours:750,years:20,discount:5,trenchCost:4e4,stationFixed:250,transformerPerKva:3e4,includeTrench:!1,includeStation:!1}},bs={"site.aspect":[.15,6],"layout.dcMWp":[.5,500],"layout.rowPitch":[2,40],"layout.tableGap":[0,10],"layout.tablesPerBand":[1,60],"layout.rowsPerBlock":[1,200],"layout.roadWidth":[0,30],"layout.setback":[0,100],"layout.tilt":[0,60],"module.watt":[50,1e3],"module.length":[.5,4],"module.width":[.3,3],"module.vmp":[5,100],"module.imp":[1,40],"module.isc":[1,45],"table.modulesPerString":[1,60],"table.stringsPerTable":[1,16],"table.tiers":[1,8],"inverter.ratedKw":[50,1e4],"inverter.maxKva":[50,11e3],"inverter.acVoltage":[200,1e3],"inverter.dcAcRatio":[.5,2],"inverter.combinerStrings":[4,64],"station.count":[1,400],"station.balanceTol":[0,50],"station.lvAtStation":[0,200],"mv.voltageKv":[3,66],"mv.feederMaxMva":[1,200],"mv.pf":[.8,1],"cables.tempC":[0,90],"cables.slack":[1,1.5],"econ.cuPrice":[0,1e6],"econ.alPrice":[0,1e6],"econ.energyPrice":[0,5e3],"econ.lossHours":[0,8760],"econ.years":[1,50],"econ.discount":[0,30],"econ.trenchCost":[0,1e7],"econ.stationFixed":[0,1e5],"econ.transformerPerKva":[0,1e7]},ys={size:[1,2e3],minSize:[1,2e3],maxParallel:[1,12],derate:[.2,1.2],vdLimit:[.1,20],endAllow:[0,100],margin:[1,2]};function Xt(n){return n!==null&&typeof n=="object"&&!Array.isArray(n)}function Te(n,t){if(!Xt(n))return t===void 0?n:t;let s={};for(let e of Object.keys(n)){let a=n[e],o=t?t[e]:void 0;Xt(a)&&e!=="overrides"&&e!=="priceOverrides"?s[e]=Te(a,Xt(o)?o:void 0):s[e]=bt(o===void 0?a:o)}return s}function bt(n){return n===void 0?n:JSON.parse(JSON.stringify(n))}function yt(n,t){let s=n;for(let e of t.split(".")){if(s==null)return;s=s[e]}return s}function Nt(n,t,s){let e=t.split("."),a=n;for(let o=0;o<e.length-1;o++)Xt(a[e[o]])||(a[e[o]]={}),a=a[e[o]];return a[e[e.length-1]]=s,n}function xs(n,t,s,e){let a=Number(n);return Number.isFinite(a)?a<t?t:a>s?s:a:e}function te(n){let t=Te(Ot,n||{});for(let s of Object.keys(bs)){let[e,a]=bs[s];Nt(t,s,xs(yt(t,s),e,a,yt(Ot,s)))}for(let s of["dcString","dcMain","lv","mv"]){let e=t.cables[s];for(let a of Object.keys(ys)){if(!(a in Ot.cables[s]))continue;let[o,c]=ys[a];e[a]=xs(e[a],o,c,Ot.cables[s][a])}e.maxParallel=Math.round(e.maxParallel)}for(let s of["tablesPerBand","rowsPerBlock"])t.layout[s]=Math.round(t.layout[s]);for(let s of["modulesPerString","stringsPerTable","tiers"])t.table[s]=Math.round(t.table[s]);return t.inverter.combinerStrings=Math.round(t.inverter.combinerStrings),t.station.count=Math.round(t.station.count),t.inverter.maxKva<t.inverter.ratedKw&&(t.inverter.maxKva=t.inverter.ratedKw),t.inverter.type==="central"&&t.inverter.placement==="station"&&(t.inverter.placement="roadside"),Xt(t.station.overrides)||(t.station.overrides={}),Xt(t.cables.priceOverrides)||(t.cables.priceOverrides={}),(t.site.mode!=="polygon"||!Array.isArray(t.site.polygon)||t.site.polygon.length<3)&&(t.site.mode="auto"),t}var Bt={lshape:{label:"ㄱ자형",polygon:[[0,0],[1380,0],[1380,480],[700,480],[700,940],[0,940]]},irregular:{label:"불규칙(간척지형)",polygon:[[0,70],[390,0],[1090,40],[1440,280],[1360,700],[940,830],[590,790],[240,900],[40,570]]},strip:{label:"세장형",polygon:[[0,0],[2400,0],[2460,420],[60,470]]}};var Yt=["dcString","dcMain","lv","mv"];function ue(n,t,s,e,a){if(!n)return a();let o=n[t]||(n[t]=new Map);if(o.has(s)){let d=o.get(s);return o.delete(s),o.set(s,d),d}let c=a();for(o.set(s,c);o.size>e;)o.delete(o.keys().next().value);return c}function gn(){return{circuits:0,circuitLen:0,cableLen:0,lossW:0,vdMax:0,vdSum:0,failAmp:0,failVd:0,cost:0,cuKg:0,alKg:0}}function Rt(n,t=null){let s=Date.now(),e=te(n),a=[],o=e.cables,c=e.inverter.type==="central",d=!c&&e.inverter.placement==="station",i=JSON.stringify([e.site.mode,e.site.aspect,e.site.mode==="polygon"?e.site.polygon:null,e.site.capToTarget,e.layout,e.module.watt,e.module.length,e.module.width,e.table]),r=ue(t,"layout",i,4,()=>as(e)),u=r.dims,h=r.tables,p={};for(let b of Yt)p[b]=gn();if(h.length===0)return a.push({level:"error",text:"부지에 구조물이 하나도 들어가지 않습니다. 부지를 키우거나 이격 거리·행 간격을 줄이세요."}),Je({devices:[],stations:[],feeders:[],mvSegs:[],boq:[],trench:{dc:0,lv:0,mv:0,total:0,shared:0,maxDc:0,maxLv:0,maxMv:0}});u.tableDepth>e.layout.rowPitch&&a.push({level:"warn",text:`행 간격 ${e.layout.rowPitch} m 가 구조물 투영 폭 ${u.tableDepth.toFixed(1)} m 보다 좁아 행이 겹칩니다.`});let f=i+JSON.stringify([e.inverter.type,c?e.inverter.combinerStrings:[e.inverter.ratedKw,e.inverter.dcAcRatio]]),v=ue(t,"groups",f,4,()=>os(e,r)),m=f+(e.inverter.placement==="center"?"|c":"|r"),y=ue(t,"anchors",m,4,()=>ds(e,r,v)),w=de(e.econ),k=b=>{let L={...o[b]},K=dt(L.family,b);return L.install=vs(K,L.install),{spec:L,fam:K,ctx:{tempC:o.tempC,lossValue:w,price:V=>Zt(K,V,e.econ,o.priceOverrides)}}},g=u.stringVmp,T=e.module.imp,S=e.inverter.maxKva*1e3/(Math.sqrt(3)*e.inverter.acVoltage),$=d?"dcString":c?"dcMain":"lv",M=(()=>{let b=k($),L=v.K,K=$==="dcString"?{I:T,Idesign:1.25*e.module.isc,V:g,kind:"dc"}:$==="dcMain"?{I:L*T,Idesign:1.25*L*e.module.isc,V:g,kind:"dc"}:{I:S,Idesign:S*(b.spec.margin||1),V:e.inverter.acVoltage,kind:"ac3",pf:1},V=Qt({...K,L:1},b.fam,b.spec,b.ctx);if(!(V.vdPct>0))return 300;let H=b.spec.vdLimit/V.vdPct;return Math.min(2e3,Math.max(30,(H-b.spec.endAllow)/o.slack))})(),C=`${m}|${e.station.count}|${e.station.balanceTol}|${Math.round(M/10)}`,I=ue(t,"stations",C,24,()=>us(e,y,Math.round(M/10)*10)),P=y.net.clone(),N=ls(e.mv.substation,r),z=Pe(P,N[0],N[1]),F=I.N,R=[];for(let b=0;b<F;b++){let L=I.loc[b],K=!1,V=e.station.overrides[b];Array.isArray(V)&&V.length===2&&Number.isFinite(V[0])&&Number.isFinite(V[1])&&(L=Pe(P,V[0],V[1]).node,K=!0),R.push({id:b,node:L,x:P.nx[L],y:P.ny[L],manual:K,devs:[],strings:0,kwp:0,kwAc:0,kva:0,colLen:0,vdMv:0,feeder:-1,order:-1})}let ot=y.devices.length,rt=new Array(ot);for(let b=0;b<ot;b++){let L=y.devices[b],K=I.assign[b],V=R[K],H=L.strings*u.stringKwp,D=c?H/e.inverter.dcAcRatio:e.inverter.ratedKw,Y=c?D:e.inverter.maxKva;rt[b]={id:b,x:d?V.x:L.x,y:d?V.y:L.y,ax:L.x,ay:L.y,li:L.li,node:L.node,strings:L.strings,kwp:H,kwAc:D,kva:Y,station:K,tables:L.tables,vdDc:0,vdCol:0,colLen:0,colSize:0,colN:0},V.devs.push(b),V.strings+=L.strings,V.kwp+=H,V.kwAc+=D,V.kva+=Y}let et=R.map(b=>P.dijkstra(b.node)),X=P.dijkstra(z.node),J=P.nodeCount,nt=new Map,at=(b,L)=>{let K=b<L?b*J+L:L*J+b,V=nt.get(K);return V||(V={a:b,b:L,len:Math.hypot(P.nx[b]-P.nx[L],P.ny[b]-P.ny[L]),dc:0,lv:0,mv:0,pa:0,pb:0},nt.set(K,V)),V},Vt=(b,L,K)=>{let V=L,H=J+1;for(;b.prev[V]>=0&&H-- >0;){let D=b.prev[V];K(V,D),V=D}},Pt=new Map,Ft=(b,L,K,V,H,D)=>{let it=(Ht[b].conductors*K.n*V+H)*D,W=p[b];W.circuits+=D,W.circuitLen+=V*D,W.cableLen+=it,W.lossW+=K.lossW*D,W.vdSum+=K.vdPct*D,K.vdPct>W.vdMax&&(W.vdMax=K.vdPct),K.okAmp||(W.failAmp+=D),K.okVd||(W.failVd+=D);let B=`${b}|${L.id}|${K.s}|${K.n}`,q=Pt.get(B);q||(q={cat:b,family:L.id,type:L.short,label:L.label,material:L.material,size:K.s,parallel:K.n,circuits:0,circuitLen:0,cableLen:0,unitPrice:K.unitPrice},Pt.set(B,q)),q.circuits+=D,q.circuitLen+=V*D,q.cableLen+=it},ft=k("dcString"),Zs=1.25*e.module.isc,ze=ft.spec.returnRun?u.stringSpan:0,ge=[],Fe=[],_e=[],je=R.map(()=>new Map);for(let b=0;b<ot;b++){let L=rt[b],K=et[L.station],V=0;for(let H of L.tables){let D=h[H.t],Y;if(d){let B=re(y.crossAt(D.y),D.x0,D.x1),q=P.distAt(K.dist,B.west.li,B.west.t),A=P.distAt(K.dist,B.east.li,B.east.t),O=D.x0-B.west.x+q.d,U=B.east.x-D.x1+A.d,tt=O<=U,Z=tt?q:A,gt=tt?B.west:B.east;if(Y=tt?O:U,Fe.push(tt?D.x0:D.x1,D.y,gt.x,D.y),Z.ext>1e-6&&Z.a!==Z.b){_e.push(gt.x,D.y,P.nx[Z.via],P.ny[Z.via],H.n);let ct=at(Z.a,Z.b);Z.via===ct.a?ct.pa=Math.max(ct.pa,Z.ext):ct.pb=Math.max(ct.pb,Z.ext)}let Ct=je[L.station];Ct.set(Z.via,(Ct.get(Z.via)||0)+H.n)}else{let B=L.ax<=D.x0?D.x0:L.ax>=D.x1?D.x1:L.ax,q=null;if(L.li>=0){let A=re(y.crossAt(D.y),D.x0,D.x1),O=L.ax<=(D.x0+D.x1)/2?A.west:A.east;O&&O.li===L.li&&(q=O)}q?(Y=Math.abs(B-q.x)+Math.hypot(q.x-L.ax,D.y-L.ay),ge.push(B,D.y,q.x,D.y,L.ax,L.ay)):(Y=Math.abs(B-L.ax)+Math.abs(D.y-L.ay),ge.push(B,D.y,L.ax,D.y,L.ax,L.ay))}if(!Number.isFinite(Y))continue;let it=Y*o.slack+ft.spec.endAllow,W=Qt({I:T,Idesign:Zs,L:it+ze/2,V:g,kind:"dc"},ft.fam,ft.spec,ft.ctx);Ft("dcString",ft.fam,W,it,ze,H.n),W.vdPct>V&&(V=W.vdPct)}L.vdDc=V}if(d)for(let b=0;b<F;b++)for(let[L,K]of je[b])Vt(et[b],L,(V,H)=>at(V,H).dc+=K);let He=c?"dcMain":"lv",_t=k(He),Xe=R.map(()=>new Map),ke=0;for(let b=0;b<ot;b++){let L=rt[b],K=L.station,V;if(d)V=e.station.lvAtStation;else{let Y=et[K].dist[L.node];if(!Number.isFinite(Y)){ke++;continue}V=Y*o.slack+_t.spec.endAllow;let it=Xe[K];Vt(et[K],L.node,(W,B)=>{at(W,B).lv+=1;let q=W<B?W*J+B:B*J+W;it.set(q,(it.get(q)||0)+1)})}if(V<=0)continue;let H=c?{I:L.strings*T,Idesign:1.25*L.strings*e.module.isc,L:V,V:g,kind:"dc"}:{I:S,Idesign:S*(_t.spec.margin||1),L:V,V:e.inverter.acVoltage,kind:"ac3",pf:1},D=Qt(H,_t.fam,_t.spec,_t.ctx);Ft(He,_t.fam,D,V,0,1),L.vdCol=D.vdPct,L.colLen=V,L.colSize=D.s,L.colN=D.n,R[K].colLen+=V}ke&&a.push({level:"error",text:`도로망으로 수배전반에 닿지 못하는 기기가 ${ke}대 있습니다. 부지 형상을 확인하세요.`});let mt=k("mv"),we=e.mv.voltageKv*1e3,Gt=e.mv.topology==="loop",Jt=b=>b*1e3/(Math.sqrt(3)*we),Qs=R.map(b=>X.dist[b.node]),tn=R.map((b,L)=>R.map(K=>et[L].dist[K.node])),en=fs({d0:Qs,d:tn,load:R.map(b=>b.kva/1e3),cap:e.mv.feederMaxMva,topology:e.mv.topology}),Me=[],Ye=[],Se=0,Ue=0;en.forEach((b,L)=>{let K=b.reduce((A,O)=>A+R[O].kva,0),V=Gt?b.length+1:b.length,H=-1;if(Gt){let A=0,O=1/0;for(let U=0;U<=b.length;U++){let tt=Math.abs(2*A-K);tt<O&&(O=tt,H=U),U<b.length&&(A+=R[b[U]].kva)}}let D=(A,O)=>{let U=0;for(let tt=A;tt<O;tt++)U+=R[b[tt]].kva;return U},Y=[];for(let A=0;A<V;A++){let O=A===0?-1:b[A-1],U=A<b.length?b[A]:-1,tt,Z;Gt?(tt=K,Z=A<H?D(A,H):A===H?0:D(H,A)):(tt=D(A,b.length),Z=tt);let gt,Ct;O<0?(gt=X.dist[R[U].node],Ct=P.pathTo(X.prev,R[U].node)):U<0?(gt=X.dist[R[O].node],Ct=P.pathTo(X.prev,R[O].node)):(gt=et[O].dist[R[U].node],Ct=P.pathTo(et[O].prev,R[U].node)),Y.push({feeder:L,k:A,from:O,to:U,kvaDesign:tt,kvaOp:Z,route:gt,oneWay:gt*o.slack+mt.spec.endAllow,pathNodes:Ct})}let it=A=>Jt(Gt?A.kvaDesign:A.kvaOp),W=Y.reduce((A,O)=>A+it(O)*O.oneWay,0)||1,B=Y.map(A=>{let O=it(A)*A.oneWay/W,U={...mt.spec,vdLimit:Math.max(1e-9,mt.spec.vdLimit*O)},tt={I:it(A),Idesign:Jt(A.kvaDesign)*(mt.spec.margin||1),L:A.oneWay,V:we,kind:"ac3",pf:e.mv.pf};return Qt(tt,mt.fam,U,mt.ctx)});if(!mt.spec.taper&&B.length){let A=B.reduce((O,U)=>U.amp>O.amp?U:O);B=B.map(()=>A)}if(Y.forEach((A,O)=>{let U=B[O],tt=mt.fam.sizes.find(ct=>ct.s===U.s),Z=Ee({I:Jt(A.kvaOp),L:A.oneWay,V:we,kind:"ac3",pf:e.mv.pf},mt.fam,tt,U.n,o.tempC),gt=Jt(A.kvaDesign)*(mt.spec.margin||1);A.size=U.s,A.parallel=U.n,A.I=Jt(A.kvaOp),A.Idesign=gt,A.vdPct=Z.vdPct,A.lossW=Z.lossW,A.okAmp=U.amp>=gt-1e-9,Ft("mv",mt.fam,{...U,vdPct:Z.vdPct,lossW:Z.lossW,okAmp:A.okAmp,okVd:!0},A.oneWay,0,1);let Ct=[];for(let ct=0;ct<A.pathNodes.length;ct++){let $e=A.pathNodes[ct];Ct.push(P.nx[$e],P.ny[$e]),ct>0&&(at(A.pathNodes[ct-1],$e).mv+=1)}A.pts=Ct,delete A.pathNodes,Ye.push(A)}),Gt){let A=0;for(let O=0;O<H;O++)A+=Y[O].vdPct,R[b[O]].vdMv=A;A=0;for(let O=V-1;O>H;O--)A+=Y[O].vdPct,R[b[O-1]].vdMv=A}else{let A=0;for(let O of Y)A+=O.vdPct,R[O.to].vdMv=A}let q=0;b.forEach((A,O)=>{R[A].feeder=L,R[A].order=O,R[A].vdMv>q&&(q=R[A].vdMv)}),q>Se&&(Se=q),q>mt.spec.vdLimit+1e-9&&Ue++,Me.push({id:L,stations:b.slice(),kva:K,len:Y.reduce((A,O)=>A+O.route,0),vdPct:q,openAt:H})}),p.mv.vdMax=Se,p.mv.failVd=Ue;let vt={dc:0,lv:0,mv:0,total:0,shared:0,maxDc:0,maxLv:0,maxMv:0},qe=[];for(let b of nt.values()){let L=Math.min(b.len,b.pa+b.pb),K=b.dc>0?b.len:L;vt.dc+=K,b.lv>0&&(vt.lv+=b.len),b.mv>0&&(vt.mv+=b.len),b.lv>0&&b.mv>0&&(vt.shared+=b.len),vt.total+=b.lv>0||b.mv>0||b.dc>0?b.len:L,b.dc>vt.maxDc&&(vt.maxDc=b.dc),b.lv>vt.maxLv&&(vt.maxLv=b.lv),b.mv>vt.maxMv&&(vt.maxMv=b.mv),(b.dc>0||b.lv>0||b.mv>0)&&qe.push({x1:P.nx[b.a],y1:P.ny[b.a],x2:P.nx[b.b],y2:P.ny[b.b],dc:b.dc,lv:b.lv,mv:b.mv})}let sn=Xe.map(b=>{let L=[];for(let[K,V]of b){let H=Math.floor(K/J),D=K-H*J;L.push(P.nx[H],P.ny[H],P.nx[D],P.ny[D],V)}return L});if(e.site.mode==="polygon"&&r.fitTables<r.targetTables){let b=r.fitTables*u.tableKwp/1e3;a.push({level:"warn",text:`부지에 ${b.toFixed(1)} MWp 만 들어갑니다(목표 ${e.layout.dcMWp} MWp). 부지를 키우거나 행 간격을 줄이세요.`})}e.station.count>ot&&a.push({level:"warn",text:`수배전반 수(${e.station.count})가 현장 기기 수(${ot})보다 많아 ${F}대로 계산했습니다.`});for(let b of Yt){let L=p[b],K=Ht[b].label;if(L.failAmp&&a.push({level:"error",text:`${K} ${L.failAmp.toLocaleString()}회로가 허용전류를 만족하지 못합니다. 병렬 수 한도를 늘리거나 더 굵은 계열을 고르세요.`}),L.failVd){let V=b==="mv"?"피더":"회로";a.push({level:"warn",text:`${K} ${L.failVd.toLocaleString()}${V}가 전압강하 한도 ${o[b].vdLimit}% 를 넘습니다.`})}}if(!c){let b=R.reduce((L,K)=>Math.max(L,K.kva*1e3/(Math.sqrt(3)*e.inverter.acVoltage)),0);b>6300&&a.push({level:"warn",text:`수배전반 1대의 저압 모선 전류가 최대 ${Math.round(b).toLocaleString()} A 입니다. 저압 차단기(ACB 6,300 A) 한도를 넘으므로 변압기·저압반을 나눠야 합니다.`})}let Ge=Me.filter(b=>b.kva/1e3>e.mv.feederMaxMva+1e-6).length;return Ge&&a.push({level:"warn",text:`수배전반 1대 용량이 피더 한도 ${e.mv.feederMaxMva} MVA 를 넘는 피더가 ${Ge}개 있습니다.`}),Je({devices:rt,stations:R,feeders:Me,mvSegs:Ye,boq:Array.from(Pt.values()),trench:vt,edges:qe,lvByStation:sn,dcPolys:ge,dcRows:Fe,dcPartials:_e,sub:z,grouping:v,st:I});function Je(b){let L=b.boq;for(let W of L){let B=dt(W.family,W.cat),q=ce(B,W.size);W.cost=W.cableLen*W.unitPrice,W.cuKg=W.cableLen*q.cu,W.alKg=W.cableLen*q.al;let A=p[W.cat];A.cost+=W.cost,A.cuKg+=W.cuKg,A.alKg+=W.alKg}L.sort((W,B)=>Yt.indexOf(W.cat)-Yt.indexOf(B.cat)||W.size-B.size||W.parallel-B.parallel);let K=h.length*u.tableKwp,V=b.devices.reduce((W,B)=>W+B.kwAc,0),H=h.length*e.table.stringsPerTable,D={dcKwp:K,acKw:V,dcAcRatio:V>0?K/V:0,nTables:h.length,nStrings:H,nDevices:b.devices.length,nStations:b.stations.length,nFeeders:b.feeders.length,stationKva:b.stations.length?b.stations.reduce((W,B)=>W+B.kva,0)/b.stations.length:0,stationKvaMax:b.stations.reduce((W,B)=>Math.max(W,B.kva),0),fitKwp:r.fitTables*u.tableKwp,targetKwp:e.layout.dcMWp*1e3,areaHa:r.area/1e4,mwpPerHa:r.area>0?K/1e3/(r.area/1e4):0,cableLen:0,cableCost:0,cuKg:0,alKg:0,lossW:0,vdWorst:0};for(let W of Yt)D.cableLen+=p[W].cableLen,D.cableCost+=p[W].cost,D.cuKg+=p[W].cuKg,D.alKg+=p[W].alKg,D.lossW+=p[W].lossW,p[W].vdAvg=p[W].circuits?p[W].vdSum/p[W].circuits:0;for(let W of b.devices){let B=W.vdDc+W.vdCol+(b.stations[W.station]?b.stations[W.station].vdMv:0);W.vdTotal=B,B>D.vdWorst&&(D.vdWorst=B)}D.lossPct=V>0?D.lossW/1e3/V*100:0,D.lossMWhYr=D.lossW/1e6*e.econ.lossHours;let Y={cable:D.cableCost,trench:e.econ.includeTrench?b.trench.total*e.econ.trenchCost:0,station:e.econ.includeStation?b.stations.reduce((W,B)=>W+e.econ.stationFixed*1e6+B.kva*e.econ.transformerPerKva,0):0,loss:D.lossW*de(e.econ)};Y.capex=Y.cable+Y.trench+Y.station,Y.total=Y.capex+Y.loss;let it=b.grouping?b.grouping.tableGroup:new Int32Array(0);return{params:e,site:{poly:r.poly,bbox:r.bbox,area:r.area,roadsV:r.roadsV,roadsH:r.roadsH},dims:u,tables:h,tableDev:it,stringsPerDevice:b.grouping?b.grouping.K:0,devices:b.devices,stations:b.stations,substation:b.sub?{x:b.sub.x,y:b.sub.y}:null,feeders:b.feeders,mvSegs:b.mvSegs,edges:b.edges||[],lvByStation:b.lvByStation||[],dcPolys:b.dcPolys||[],dcRows:b.dcRows||[],dcPartials:b.dcPartials||[],collector:c?"dcMain":"lv",atStation:d,stat:p,boq:L,trench:b.trench,totals:D,cost:Y,warnings:a,ms:Date.now()-s}}}function Ut(n){let t=e=>e/1e3,s=n.stat;return{name:n.params.name,dcMWp:n.totals.dcKwp/1e3,acMW:n.totals.acKw/1e3,nDevices:n.totals.nDevices,nStations:n.totals.nStations,stationMva:n.totals.stationKva/1e3,nFeeders:n.totals.nFeeders,kmDcString:t(s.dcString.cableLen),kmDcMain:t(s.dcMain.cableLen),kmLv:t(s.lv.cableLen),kmMv:t(s.mv.cableLen),kmCollector:t(s.lv.cableLen+s.dcMain.cableLen),kmTotal:t(n.totals.cableLen),kmCircuitLv:t(s.lv.circuitLen+s.dcMain.circuitLen),kmCircuitMv:t(s.mv.circuitLen),cuTon:n.totals.cuKg/1e3,alTon:n.totals.alKg/1e3,kmTrench:t(n.trench.total),kmTrenchLv:t(n.trench.lv),kmTrenchMv:t(n.trench.mv),costDcString:s.dcString.cost,costDcMain:s.dcMain.cost,costLv:s.lv.cost,costMv:s.mv.cost,costCollector:s.lv.cost+s.dcMain.cost,costCable:n.cost.cable,costTrench:n.cost.trench,costStation:n.cost.station,costLoss:n.cost.loss,costCapex:n.cost.capex,costTotal:n.cost.total,lossKw:n.totals.lossW/1e3,lossPct:n.totals.lossPct,lossMWhYr:n.totals.lossMWhYr,vdDc:s.dcString.vdMax,vdCollector:Math.max(s.lv.vdMax,s.dcMain.vdMax),vdMv:s.mv.vdMax,vdWorst:n.totals.vdWorst,warnings:n.warnings.length,errors:n.warnings.filter(e=>e.level==="error").length}}async function De(n,t,s,e,a){let o=!!(s&&s.values&&s.values.length),c=o?s.values:[null],d=c.length*t.values.length,i=[],r=0;for(let u of c)for(let h of t.values){let p=bt(n);o&&gs(p,s,u),gs(p,t,h),p.station={...p.station,overrides:{}};let f=Rt(p,e);i.push({x:h,s:u,summary:Ut(f),params:p}),r++,a&&await a(r,d)}return{axis:t,series:o?s:null,rows:i}}function gs(n,t,s){if(typeof t.apply=="function")t.apply(n,s);else for(let e of t.path.split("|"))Nt(n,e,s)}function l(n,t,...s){let e=document.createElement(n);return wn(e,t),ee(e,s),e}var kn="http://www.w3.org/2000/svg";function wt(n,t,...s){let e=document.createElementNS(kn,n);if(t)for(let a of Object.keys(t)){let o=t[a];o==null||o===!1||(a==="text"?e.textContent=o:a.startsWith("on")&&typeof o=="function"?e.addEventListener(a.slice(2).toLowerCase(),o):e.setAttribute(a,o===!0?"":o))}return ee(e,s),e}function wn(n,t){if(t)for(let s of Object.keys(t)){let e=t[s];e==null||e===!1||(s==="class"?n.className=e:s==="text"?n.textContent=e:s==="style"&&typeof e=="object"?Object.assign(n.style,e):s==="dataset"?Object.assign(n.dataset,e):s.startsWith("on")&&typeof e=="function"?n.addEventListener(s.slice(2).toLowerCase(),e):s==="value"||s==="checked"||s==="disabled"||s==="hidden"||s==="selected"||s==="open"?n[s]=e:n.setAttribute(s,e===!0?"":e))}}function ee(n,t){for(let s of t)s==null||s===!1||(Array.isArray(s)?ee(n,s):n.append(s.nodeType?s:document.createTextNode(String(s))))}function Mt(n){return n.replaceChildren(),n}function Dt(n,...t){return n.replaceChildren(),ee(n,t),n}function ut(n,...t){return ee(n,t),n}var ks=new Map;function x(n,t=0){if(n==null||!Number.isFinite(Number(n)))return"–";let s=ks.get(t);return s||(s=new Intl.NumberFormat("ko-KR",{minimumFractionDigits:t,maximumFractionDigits:t}),ks.set(t,s)),s.format(n)}function pt(n){if(n==null||!Number.isFinite(Number(n)))return"–";let t=Math.abs(n);return x(n,t>=100?0:t>=10?1:2)}var St=n=>n/1e8;function Ie(n,t=4){if(!(n>0))return 1;let s=n/t,e=Math.pow(10,Math.floor(Math.log10(s))),a=s/e;return(a<=1?1:a<=2?2:a<=2.5?2.5:a<=5?5:10)*e}function We(n,t){let s=0,e=(...a)=>{clearTimeout(s),s=setTimeout(()=>n(...a),t)};return e.flush=(...a)=>{clearTimeout(s),n(...a)},e}function pe(n,t=document.documentElement){return getComputedStyle(t).getPropertyValue(n).trim()}async function Ve(n){try{return await navigator.clipboard.writeText(n),!0}catch{return!1}}function Mn(n){let t=n==null?"":String(n);return/[",\n]/.test(t)?`"${t.replace(/"/g,'""')}"`:t}function he(n){return n.map(t=>t.map(Mn).join(",")).join(`
+`)}var Sn=n=>`f-${n.replace(/[.|]/g,"-")}`;function Ms(n,t,s){let e=[];for(let o of t){let c=l("span",{class:"sec-sum"}),d=l("div",{class:"sec-body"}),i=l("div",{class:"sec-adv-body"}),r=o.fields.filter(h=>h.adv),u=l("details",{class:"sec",id:`sec-${o.id}`,open:s.isOpen(o.id)},l("summary",{class:"sec-head"},l("span",{class:"sec-title",text:o.title}),c),d);u.addEventListener("toggle",()=>s.setOpen(o.id,u.open));for(let h of o.fields)(h.adv?i:d).append(a(h));if(r.length){let h=l("details",{class:"sec-adv",id:`adv-${o.id}`,open:s.isOpen(`adv-${o.id}`)},l("summary",{text:"세부 설정"}),i);h.addEventListener("toggle",()=>s.setOpen(`adv-${o.id}`,h.open)),d.append(h)}e.push(()=>{let h=s.result();c.textContent=h&&o.summary?ws(()=>o.summary(s.params(),h)):""}),n.append(u)}function a(o){if(o.type==="custom"){let h=s.custom[o.id](s);return e.push(h.sync),h.el}if(o.type==="group"){let h=l("div",{class:"f-group",text:o.label});return o.show&&e.push(()=>h.hidden=!o.show(s.params())),h}if(o.type==="readout"){let h=l("p",{class:"f-readout"});return e.push(()=>{let p=s.result();h.textContent=p?ws(()=>o.text(s.params(),p)):"",o.show&&(h.hidden=!o.show(s.params()))}),h}let c=Sn(o.path),d=l("span",{class:"f-l"}),i=()=>{d.textContent=typeof o.label=="function"?o.label(s.params()):o.label};o.hint&&(d.title=o.hint);let r,u;if(o.type==="check"){let h=l("input",{type:"checkbox",id:c});h.addEventListener("change",()=>s.set(o.path,h.checked)),r=l("label",{class:"f f-check",for:c},h,d),u=()=>{h.checked=!!yt(s.params(),o.path)}}else if(o.type==="seg"){let h=l("div",{class:"seg",role:"radiogroup",id:c}),p="",f=()=>{let v=typeof o.options=="function"?o.options(s.params()):o.options,m=JSON.stringify(v),y=yt(s.params(),o.path);m!==p&&(p=m,h.replaceChildren(...v.map(w=>{let k=l("button",{type:"button",class:"seg-b",role:"radio",dataset:{v:String(w.v)},text:w.label});return k.addEventListener("click",()=>s.set(o.path,w.v)),k})));for(let w of h.children){let k=w.dataset.v===String(y);w.classList.toggle("on",k),w.setAttribute("aria-checked",k?"true":"false")}};r=l("div",{class:"f f-seg"},d,h),u=f}else if(o.type==="select"){let h=l("select",{id:c}),p="";h.addEventListener("change",()=>s.set(o.path,o.numeric?Number(h.value):h.value)),r=l("label",{class:`f${o.wide?" f-wide":""}`,for:c},d,l("span",{class:"f-c"},h)),u=()=>{let f=typeof o.options=="function"?o.options(s.params()):o.options,v=JSON.stringify(f);v!==p&&(p=v,h.replaceChildren(...f.map(y=>l("option",{value:String(y.v),text:y.label}))));let m=String(yt(s.params(),o.path));if(h.value!==m&&(h.value=m),h.value!==m&&o.numeric&&f.length){let y=Number(m),w=f.reduce((k,g)=>Math.abs(g.v-y)<Math.abs(k.v-y)?g:k);h.value=String(w.v)}}}else{let h=l("input",{type:"number",id:c,step:o.step==null?"any":String(o.step),inputmode:"decimal"}),p=()=>{let m=Number(h.value);h.value!==""&&Number.isFinite(m)&&s.set(o.path,m)};h.addEventListener("input",p),h.addEventListener("blur",()=>{h.value=String(yt(s.result()?s.result().params:s.params(),o.path))});let f=l("span",{class:"f-c"},h,o.unit?l("span",{class:"f-u",text:o.unit}):null);r=l("label",{class:"f",for:c},d,f);let v=null;o.range&&(v=l("input",{type:"range",id:`${c}-range`,min:String(o.range[0]),max:String(o.range[1]),step:String(o.step||1),"aria-label":typeof o.label=="string"?o.label:""}),v.addEventListener("input",()=>{h.value=v.value,s.set(o.path,Number(v.value))}),r=l("div",{class:"f-with-range"},r,v)),u=()=>{let m=yt(s.params(),o.path);document.activeElement!==h&&(h.value=String(m)),v&&document.activeElement!==v&&(v.value=String(m))}}return e.push(()=>{i(),o.show&&(r.hidden=!o.show(s.params())),u()}),r}return{sync(){for(let o of e)o()}}}function ws(n){try{return n()}catch{return""}}var se=6,Ss=[1,2,4,8,16],$n=[1.4,2,2.7,3.4,4.2],$s=[1,8,32,128,512],Cn=[.8,1.4,2.2,3.2,4.4],Cs=2.5,Ln=2.5;function Ls(n,t){let s=0;for(let e=0;e<t.length;e++)n>=t[e]&&(s=e);return s}var ne=class{constructor(t,s,e={}){this.root=t,this.hooks=s||{},this.static=!!e.static,this.canvas=l("canvas",{class:`map-canvas${this.static?" static":""}`,tabindex:this.static?null:"0",role:"img","aria-label":e.label||"배선도"}),this.tip=l("div",{class:"map-tip",hidden:!0}),t.append(this.canvas,this.tip),this.ctx=this.canvas.getContext("2d"),this.layers={tables:!0,zones:!0,dc:!0,col:!0,mv:!0,devices:!0,labels:!0},this.mode="select",this.scale=1,this.ox=0,this.oy=0,this.r=null,this.sel=null,this.hover=null,this.drag=null,this.pinch=null,this.pointers=new Map,this.active=!1,this.bboxKey="",this.editPoly=null,this.mvScreen=[],this.colors={},this._frame=0,this._live=null,this.readColors();let a=this.canvas;this._observer=new ResizeObserver(()=>this.resize()),this._observer.observe(t),!this.static&&(a.addEventListener("pointerdown",o=>this.onDown(o)),a.addEventListener("pointermove",o=>this.onMove(o)),a.addEventListener("pointerup",o=>this.onUp(o)),a.addEventListener("pointercancel",o=>this.onUp(o,!0)),a.addEventListener("pointerleave",()=>{this.active=!1,this.setHover(null)}),a.addEventListener("wheel",o=>this.onWheel(o),{passive:!1}),a.addEventListener("dblclick",o=>{let c=this.local(o);this.zoomBy(o.shiftKey?1/1.6:1.6,c.x,c.y)}),a.addEventListener("keydown",o=>this.onKey(o)))}destroy(){this._observer.disconnect(),this._frame&&cancelAnimationFrame(this._frame),this._frame=0,this.r=null}setResult(t){this.r=t,(!this.drag||this.drag.type!=="vertex")&&(this.editPoly=t.site.poly.map(a=>[a[0],a[1]])),this.prep();let s=t.site.bbox,e=[s.minX,s.minY,s.maxX,s.maxY].map(a=>Math.round(a)).join(",");e!==this.bboxKey&&!this.drag&&(this.bboxKey=e,this.fit()),this.sel&&this.sel.type==="station"&&this.sel.id>=t.stations.length&&(this.sel=null),this.sel&&this.sel.type==="feeder"&&this.sel.id>=t.feeders.length&&(this.sel=null),this.draw()}setLayers(t){this.layers={...this.layers,...t},this.draw()}setMode(t){this.mode=t,this.setHover(null),this.canvas.classList.toggle("editing",t==="site"),this.draw()}setSelection(t){this.sel=t,this.draw()}refreshTheme(){this.readColors(),this.draw()}fit(){if(!this.r)return;let t=this.canvas.clientWidth,s=this.canvas.clientHeight;if(!t||!s)return;let e=this.r.site.bbox,a=Math.max(30,Math.min(44,t*.06)),o=Math.max(22,Math.min(34,s*.06)),c=Math.max(1,e.maxX-e.minX),d=Math.max(1,e.maxY-e.minY);this.scale=Math.min((t-2*a)/c,(s-2*o)/d),this.ox=(t-c*this.scale)/2-e.minX*this.scale,this.oy=(s+d*this.scale)/2+e.minY*this.scale,this.draw()}zoomBy(t,s,e){let a=this.canvas.clientWidth,o=this.canvas.clientHeight;s==null&&(s=a/2),e==null&&(e=o/2);let c=Math.min(40,Math.max(.02,this.scale*t)),d=c/this.scale;this.ox=s-(s-this.ox)*d,this.oy=e-(e-this.oy)*d,this.scale=c,this.draw()}readColors(){let t=["map-bg","map-site","map-road","ink","ink-2","ink-3","surface","line-2","s-dc","s-col","s-mv","table","sel"];for(let s of t)this.colors[s]=pe(`--${s}`);this.colors.zones=[];for(let s=1;s<=se;s++)this.colors.zones.push(pe(`--zone-${s}`));this.font=pe("--mono")||"monospace"}prep(){let t=this.r,s=t.stations.length,e=new Int32Array(s).fill(-1);for(let r=0;r<s;r++){let u=[];for(let f=0;f<s;f++)f!==r&&u.push([Math.hypot(t.stations[r].x-t.stations[f].x,t.stations[r].y-t.stations[f].y),f]);u.sort((f,v)=>f[0]-v[0]);let h=new Set;for(let f=0;f<Math.min(5,u.length);f++)e[u[f][1]]>=0&&h.add(e[u[f][1]]);let p=0;for(;h.has(p)&&p<se-1;)p++;e[r]=h.has(p)?r%se:p}this.zone=e;let a=t.dims.tableDepth/2;this.tableAll=new Path2D,this.tableZones=Array.from({length:se},()=>new Path2D),this.tableByStation=Array.from({length:s},()=>new Path2D);for(let r=0;r<t.tables.length;r++){let u=t.tables[r],h=t.tableDev[r],p=h>=0&&t.devices[h]?t.devices[h].station:-1;this.tableAll.rect(u.x0,u.y-a,u.x1-u.x0,2*a),p>=0&&(this.tableZones[e[p]].rect(u.x0,u.y-a,u.x1-u.x0,2*a),this.tableByStation[p].rect(u.x0,u.y-a,u.x1-u.x0,2*a))}this.sitePath=new Path2D,t.site.poly.forEach((r,u)=>u?this.sitePath.lineTo(r[0],r[1]):this.sitePath.moveTo(r[0],r[1])),this.sitePath.closePath(),this.roadPath=new Path2D;let o=t.site.bbox;for(let r of t.site.roadsV)this.roadPath.moveTo(r,o.minY),this.roadPath.lineTo(r,o.maxY);for(let r of t.site.roadsH)this.roadPath.moveTo(o.minX,r),this.roadPath.lineTo(o.maxX,r);this.dcPath=new Path2D;let c=t.dcPolys;for(let r=0;r<c.length;r+=6)this.dcPath.moveTo(c[r],c[r+1]),this.dcPath.lineTo(c[r+2],c[r+3]),this.dcPath.lineTo(c[r+4],c[r+5]);let d=t.dcRows;for(let r=0;r<d.length;r+=4)this.dcPath.moveTo(d[r],d[r+1]),this.dcPath.lineTo(d[r+2],d[r+3]);let i=t.dcPartials;for(let r=0;r<i.length;r+=5)this.dcPath.moveTo(i[r],i[r+1]),this.dcPath.lineTo(i[r+2],i[r+3]);this.dcEdges=$s.map(()=>new Path2D),this.colEdges=Ss.map(()=>new Path2D);for(let r of t.edges){if(r.dc>0){let u=this.dcEdges[Ls(r.dc,$s)];u.moveTo(r.x1,r.y1),u.lineTo(r.x2,r.y2)}if(r.lv>0){let u=this.colEdges[Ls(r.lv,Ss)];u.moveTo(r.x1,r.y1),u.lineTo(r.x2,r.y2)}}this.colByStation=t.lvByStation.map(r=>{let u=new Path2D;for(let h=0;h<r.length;h+=5)u.moveTo(r[h],r[h+1]),u.lineTo(r[h+2],r[h+3]);return u})}resize(){let t=this.canvas,s=t.clientWidth,e=t.clientHeight;if(!s||!e)return;let a=window.devicePixelRatio||1,o=t.width===0||!this._sized;if((t.width!==Math.round(s*a)||t.height!==Math.round(e*a))&&(t.width=Math.round(s*a),t.height=Math.round(e*a)),o||this._w!==s||this._h!==e){let c=this._sized;this._sized=!0,this._w=s,this._h=e,this.r&&(!c||!this.userMoved)?this.fit():this.draw()}}draw(){this._frame||(this._frame=requestAnimationFrame(()=>{this._frame=0,this.render()}))}render(){let t=this.r,s=this.canvas,e=this.ctx,a=window.devicePixelRatio||1,o=s.clientWidth,c=s.clientHeight;if(!t||!o||!c)return;let d=this.scale,i=this.colors,r=this.layers,u=this.static?.6:1,h=k=>this.ox+k*d,p=k=>this.oy-k*d;e.setTransform(a,0,0,a,0,0),e.fillStyle=i["map-bg"],e.fillRect(0,0,o,c);let f=(k=0,g=0)=>e.setTransform(a*d,0,0,-a*d,a*(this.ox+k),a*(this.oy+g));f(),e.lineJoin="round",e.lineCap="round",e.fillStyle=i["map-site"],e.fill(this.sitePath),e.save(),e.clip(this.sitePath),e.strokeStyle=i["map-road"],e.lineWidth=Math.max(t.params.layout.roadWidth,1.5/d),e.lineCap="butt",e.stroke(this.roadPath),e.restore(),e.lineCap="round";let v=this.sel&&this.sel.type==="station"?this.sel.id:-1,m=this.sel&&this.sel.type==="feeder"?this.sel.id:-1,y=v>=0||m>=0;if(r.tables)if(r.zones)for(let k=0;k<se;k++)e.fillStyle=i.zones[k],e.fill(this.tableZones[k]);else e.fillStyle=i.table,e.fill(this.tableAll);if(r.dc){if(e.strokeStyle=i["s-dc"],e.globalAlpha=y?.22:.5,e.lineWidth=Math.min(1,Math.max(.5,d*.5))/d,e.stroke(this.dcPath),t.atStation){e.globalAlpha=y?.3:.9;for(let k=0;k<this.dcEdges.length;k++)e.lineWidth=Cn[k]/d,e.stroke(this.dcEdges[k])}e.globalAlpha=1}if(v>=0&&this.tableByStation[v]&&(e.strokeStyle=i.ink,e.lineWidth=1/d,e.stroke(this.tableByStation[v])),e.strokeStyle=i["ink-2"],e.lineWidth=1.25/d,e.stroke(this.sitePath),r.col){f(Cs,Cs),e.strokeStyle=i["s-col"],e.globalAlpha=y?.3:1;for(let k=0;k<this.colEdges.length;k++)e.lineWidth=$n[k]/d,e.stroke(this.colEdges[k]);e.globalAlpha=1,v>=0&&this.colByStation[v]&&(e.lineWidth=3.2/d,e.stroke(this.colByStation[v]))}if(e.setTransform(a,0,0,a,0,0),this.mvScreen=[],r.mv){let k=Math.min(5,Math.max(1,t.feeders.length));for(let $ of t.mvSegs){let M=[];for(let I=0;I<$.pts.length;I+=2){let P=h($.pts[I]),N=p($.pts[I+1]),z=M.length;z>=2&&Math.abs(M[z-2]-P)<.01&&Math.abs(M[z-1]-N)<.01||M.push(P,N)}if(M.length<4)continue;let C=-(Ln+$.feeder%k*2.3)*u;for(let I=0;I<M.length;I++)M[I]+=C;this.mvScreen.push({seg:$,pts:M})}let g=$=>(1.8+Math.min(2.2,Math.sqrt($.size*$.parallel)/12))*(this.static?.75:1),T=($,M,C)=>{for(let I of this.mvScreen){e.globalAlpha=C(I.seg),e.strokeStyle=M,e.lineWidth=g(I.seg)+$,e.beginPath(),e.moveTo(I.pts[0],I.pts[1]);for(let P=2;P<I.pts.length;P+=2)e.lineTo(I.pts[P],I.pts[P+1]);e.stroke()}e.globalAlpha=1},S=$=>m>=0?$.feeder===m?1:.2:v>=0?.35:1;T(2.4*u,i.surface,$=>Math.min(.9,S($))),T(0,i["s-mv"],S)}if(r.devices&&!t.atStation){let k=this.static?2:d>=1.2?5:d>=.5?4:3;e.fillStyle=i["ink-2"],e.strokeStyle=i.surface,e.lineWidth=1;for(let g of t.devices){let T=h(g.x),S=p(g.y);T<-10||S<-10||T>o+10||S>c+10||(e.globalAlpha=v>=0&&g.station!==v?.3:1,e.fillRect(T-k/2,S-k/2,k,k),k>=5&&e.strokeRect(T-k/2,S-k/2,k,k))}e.globalAlpha=1}let w=r.labels&&!this.static&&(d>=.28||t.stations.length<=24);e.font=`500 11px ${this.font}`,e.textBaseline="middle";for(let k of t.stations){let g=h(k.x),T=p(k.y),S=k.id===v||m>=0&&k.feeder===m,$=y&&!S;if(e.globalAlpha=$?.45:1,e.fillStyle=i.surface,e.fillRect(g-7*u,T-7*u,14*u,14*u),e.fillStyle=S?i.sel:i.ink,e.fillRect(g-5*u,T-5*u,10*u,10*u),k.manual&&(e.strokeStyle=i["s-mv"],e.lineWidth=1.5,e.strokeRect(g-8*u,T-8*u,16*u,16*u)),w){let M=ht(k.id);e.lineWidth=3,e.strokeStyle=i.surface,e.strokeText(M,g+9,T-8),e.fillStyle=i.ink,e.fillText(M,g+9,T-8)}}if(e.globalAlpha=1,t.substation){let k=h(t.substation.x),g=p(t.substation.y);e.fillStyle=i.surface,e.beginPath(),e.arc(k,g,11*u,0,Math.PI*2),e.fill(),e.strokeStyle=i.ink,e.lineWidth=2,e.beginPath(),e.arc(k,g,8*u,0,Math.PI*2),e.stroke(),e.fillStyle=i["s-mv"],e.beginPath(),e.arc(k,g,4*u,0,Math.PI*2),e.fill(),r.labels&&!this.static&&(e.font=`600 11px ${this.font}`,e.lineWidth=3,e.strokeStyle=i.surface,e.strokeText("S/S",k+13,g+10),e.fillStyle=i.ink,e.fillText("S/S",k+13,g+10))}this.mode==="site"&&this.editPoly&&this.renderSiteHandles(e,h,p),this.renderDecor(e,o,c)}renderSiteHandles(t,s,e){let a=this.colors,o=this.editPoly;t.strokeStyle=a.sel,t.lineWidth=1.5,t.setLineDash([5,4]),t.beginPath(),o.forEach((c,d)=>d?t.lineTo(s(c[0]),e(c[1])):t.moveTo(s(c[0]),e(c[1]))),t.closePath(),t.stroke(),t.setLineDash([]);for(let c=0;c<o.length;c++){let d=o[c],i=o[(c+1)%o.length],r=s((d[0]+i[0])/2),u=e((d[1]+i[1])/2);t.fillStyle=a.surface,t.strokeStyle=a["ink-3"],t.lineWidth=1.25,t.beginPath(),t.arc(r,u,4,0,Math.PI*2),t.fill(),t.stroke()}for(let c of o)t.fillStyle=a.surface,t.strokeStyle=a.sel,t.lineWidth=2,t.fillRect(s(c[0])-5,e(c[1])-5,10,10),t.strokeRect(s(c[0])-5,e(c[1])-5,10,10)}renderDecor(t,s,e){let a=this.colors,o=[5,10,20,50,100,200,500,1e3,2e3,5e3],c=o[o.length-1];for(let f of o)if(f*this.scale>=64){c=f;break}let d=c*this.scale,i=14,r=e-16;t.strokeStyle=a.ink,t.fillStyle=a.ink,t.lineWidth=1.25,t.beginPath(),t.moveTo(i,r-5),t.lineTo(i,r),t.lineTo(i+d,r),t.lineTo(i+d,r-5),t.stroke(),t.font=`500 11px ${this.font}`,t.textBaseline="alphabetic";let u=c>=1e3?`${c/1e3} km`:`${c} m`;if(t.lineWidth=3,t.strokeStyle=a["map-bg"],t.strokeText(u,i+d+6,r+1),t.fillText(u,i+d+6,r+1),this.static)return;let h=s-24,p=30;t.strokeStyle=a.ink,t.lineWidth=1.25,t.beginPath(),t.moveTo(h,p+12),t.lineTo(h,p-10),t.stroke(),t.beginPath(),t.moveTo(h,p-14),t.lineTo(h-4.5,p-5),t.lineTo(h+4.5,p-5),t.closePath(),t.fill(),t.font=`600 10px ${this.font}`,t.textBaseline="middle",t.fillText("N",h-3.5,p+20)}local(t){let s=this.canvas.getBoundingClientRect();return{x:t.clientX-s.left,y:t.clientY-s.top}}world(t,s){return[(t-this.ox)/this.scale,(this.oy-s)/this.scale]}hitTest(t,s){let e=this.r;if(!e)return null;let a=i=>this.ox+i*this.scale,o=i=>this.oy-i*this.scale;if(this.mode==="site"&&this.editPoly){let i=this.editPoly;for(let r=0;r<i.length;r++)if(Math.abs(a(i[r][0])-t)<=9&&Math.abs(o(i[r][1])-s)<=9)return{type:"vertex",i:r};for(let r=0;r<i.length;r++){let u=i[(r+1)%i.length];if(Math.hypot(a((i[r][0]+u[0])/2)-t,o((i[r][1]+u[1])/2)-s)<=8)return{type:"mid",i:r}}return null}if(e.substation&&Math.hypot(a(e.substation.x)-t,o(e.substation.y)-s)<=12)return{type:"sub"};let c=null,d=10;for(let i of e.stations){let r=Math.max(Math.abs(a(i.x)-t),Math.abs(o(i.y)-s));r<=d&&(d=r,c={type:"station",id:i.id})}if(c)return c;if(this.layers.devices&&!e.atStation){d=6;for(let i of e.devices){let r=Math.max(Math.abs(a(i.x)-t),Math.abs(o(i.y)-s));r<=d&&(d=r,c={type:"device",id:i.id})}if(c)return c}if(this.layers.mv){d=5;for(let i of this.mvScreen){let r=Pn(t,s,i.pts);r<=d&&(d=r,c={type:"mv",seg:i.seg})}}return c}onDown(t){if(t.button!=null&&t.button>0)return;let s=this.local(t);if(this.active=!0,this.canvas.setPointerCapture(t.pointerId),this.pointers.set(t.pointerId,s),this.setHover(null),this.pointers.size===2){let[o,c]=Array.from(this.pointers.values());this.pinch={d:Math.hypot(o.x-c.x,o.y-c.y)||1,scale:this.scale},this.drag=null;return}let e=this.hitTest(s.x,s.y),a={x0:s.x,y0:s.y,moved:!1};if(e&&e.type==="vertex")this.drag={...a,type:"vertex",i:e.i};else if(e&&e.type==="mid"){let o=this.editPoly,c=o[e.i],d=o[(e.i+1)%o.length];o.splice(e.i+1,0,[(c[0]+d[0])/2,(c[1]+d[1])/2]),this.drag={...a,type:"vertex",i:e.i+1,moved:!0},this.draw()}else e&&e.type==="station"?this.drag={...a,type:"station",id:e.id}:e&&e.type==="sub"?this.drag={...a,type:"sub"}:this.drag={...a,type:"pan",ox:this.ox,oy:this.oy,hit:e}}onMove(t){let s=this.local(t);if(this.pointers.has(t.pointerId)&&this.pointers.set(t.pointerId,s),this.pinch&&this.pointers.size>=2){let[c,d]=Array.from(this.pointers.values()),i=Math.hypot(c.x-d.x,c.y-d.y)||1,r=this.pinch.scale*(i/this.pinch.d);this.userMoved=!0,this.zoomBy(r/this.scale,(c.x+d.x)/2,(c.y+d.y)/2);return}let e=this.drag;if(!e){this.setHover(this.hitTest(s.x,s.y),s);return}if(!e.moved&&Math.hypot(s.x-e.x0,s.y-e.y0)<4)return;e.moved=!0;let[a,o]=this.world(s.x,s.y);e.type==="pan"?(this.userMoved=!0,this.ox=e.ox+(s.x-e.x0),this.oy=e.oy+(s.y-e.y0),this.draw()):e.type==="station"?this.live(()=>this.hooks.moveStation(e.id,a,o,!1)):e.type==="sub"?this.live(()=>this.hooks.moveSub(a,o,!1)):e.type==="vertex"&&(this.editPoly[e.i]=[Math.round(a),Math.round(o)],this.draw(),this.live(()=>this.hooks.editSite(this.editPoly.map(c=>[c[0],c[1]]),!1)))}onUp(t,s){let e=this.local(t);this.pointers.delete(t.pointerId),this.pointers.size<2&&(this.pinch=null);let a=this.drag;if(this.drag=null,!a||s)return;let[o,c]=this.world(e.x,e.y);if(!a.moved){if(a.type==="station")this.hooks.select({type:"station",id:a.id});else if(a.type==="pan"){let d=a.hit;d&&d.type==="mv"?this.hooks.select({type:"feeder",id:d.seg.feeder}):d&&d.type==="device"?this.hooks.select({type:"station",id:this.r.devices[d.id].station}):this.hooks.select(null)}return}this._live=null,a.type==="station"?this.hooks.moveStation(a.id,o,c,!0):a.type==="sub"?this.hooks.moveSub(o,c,!0):a.type==="vertex"&&this.hooks.editSite(this.editPoly.map(d=>[d[0],d[1]]),!0)}live(t){let s=this._live;this._live=t,!s&&requestAnimationFrame(()=>{let e=this._live;this._live=null,e&&e()})}removeVertex(t){!this.editPoly||this.editPoly.length<=3||(this.editPoly.splice(t,1),this.hooks.editSite(this.editPoly.map(s=>[s[0],s[1]]),!0))}onWheel(t){if(!(t.ctrlKey||t.metaKey||this.active))return;t.preventDefault();let s=this.local(t);this.userMoved=!0,this.zoomBy(Math.exp(-t.deltaY*(t.ctrlKey?.01:.0015)),s.x,s.y)}onKey(t){if(t.key==="+"||t.key==="=")this.zoomBy(1.3);else if(t.key==="-"||t.key==="_")this.zoomBy(1/1.3);else if(t.key==="0")this.userMoved=!1,this.fit();else if(t.key==="ArrowLeft")this.ox+=60;else if(t.key==="ArrowRight")this.ox-=60;else if(t.key==="ArrowUp")this.oy+=60;else if(t.key==="ArrowDown")this.oy-=60;else if((t.key==="Delete"||t.key==="Backspace")&&this.mode==="site"&&this.hover&&this.hover.type==="vertex")this.removeVertex(this.hover.i);else return;t.preventDefault(),this.draw()}setHover(t,s){this.hover=t;let e=this.tip;if(!t||!s){e.hidden=!0,this.canvas.style.cursor=this.mode==="site"?"crosshair":"";return}this.canvas.style.cursor=t.type==="station"||t.type==="sub"||t.type==="vertex"||t.type==="mid"?"move":"pointer";let a=this.tipContent(t);if(!a){e.hidden=!0;return}e.replaceChildren(...a),e.hidden=!1;let o=this.canvas.clientWidth,c=this.canvas.clientHeight,d=e.offsetWidth,i=e.offsetHeight,r=s.x+14,u=s.y+14;r+d>o-6&&(r=Math.max(6,s.x-d-12)),u+i>c-6&&(u=Math.max(6,s.y-i-12)),e.style.left=`${r}px`,e.style.top=`${u}px`}tipContent(t){let s=this.r,e=(c,d)=>l("div",{class:"tip-row"},l("span",{class:"tip-v",text:d}),l("span",{class:"tip-k",text:c})),a=s.collector==="dcMain"?"DC 간선":"저압",o=s.collector==="dcMain"?"접속반":"인버터";if(t.type==="station"){let c=s.stations[t.id];if(!c)return null;let d=[l("div",{class:"tip-t",text:`${ht(c.id)} · ${x(c.kva/1e3,2)} MVA`}),e(`${o} (스트링 ${x(c.strings)}개)`,`${x(c.devs.length)}대`)];return c.colLen>0&&d.push(e(`${a} 회로 길이 합`,`${x(c.colLen/1e3,2)} km`)),c.feeder>=0&&d.push(e(`피더 (변전소에서 ${c.order+1}번째)`,`F${c.feeder+1}`)),d.push(e("22.9kV 누적 전압강하",`${x(c.vdMv,2)} %`)),d.push(l("div",{class:"tip-n",text:c.manual?"수동으로 옮긴 위치 · 끌어서 다시 옮기기":"끌어서 위치 옮기기 · 눌러서 구역 보기"})),d}if(t.type==="device"){let c=s.devices[t.id];return c?[l("div",{class:"tip-t",text:`${o} ${x(c.id+1)} → ${ht(c.station)}`}),e("스트링",`${x(c.strings)}개 · ${x(c.kwp,0)} kWp`),e(`${a} 케이블`,c.colSize?`${x(c.colSize)}㎟ × ${x(c.colN)}조 · ${x(c.colLen,0)} m`:"–"),e(`전압강하 DC + ${a}`,`${x(c.vdDc,2)} + ${x(c.vdCol,2)} %`)]:null}if(t.type==="mv"){let c=t.seg,d=c.from<0?"S/S":ht(c.from),i=c.to<0?"S/S":ht(c.to);return[l("div",{class:"tip-t",text:`F${c.feeder+1} · ${d} → ${i}`}),e("굵기",`${x(c.size)}㎟ × ${x(c.parallel)}조`),e(`설계 전류 (${x(c.kvaDesign/1e3,1)} MVA)`,`${x(c.Idesign,0)} A`),e("경로 길이",`${x(c.route,0)} m`),e("구간 전압강하",`${x(c.vdPct,3)} %`)]}return t.type==="sub"?[l("div",{class:"tip-t",text:"변전소 (연계점)"}),e("22.9kV 피더",`${x(s.feeders.length)}회선`),e("집전 용량",`${x(s.feeders.reduce((c,d)=>c+d.kva,0)/1e3,1)} MVA`),l("div",{class:"tip-n",text:"끌어서 위치 옮기기"})]:t.type==="vertex"?[l("div",{class:"tip-n",text:"끌어서 옮기기 · Delete 로 삭제"})]:t.type==="mid"?[l("div",{class:"tip-n",text:"끌어서 꼭짓점 추가"})]:null}};function ht(n){return`T${String(n+1).padStart(2,"0")}`}function Pn(n,t,s){let e=1/0;for(let a=0;a+3<s.length;a+=2){let o=s[a],c=s[a+1],d=s[a+2]-o,i=s[a+3]-c,r=d*d+i*i,u=r>0?((n-o)*d+(t-c)*i)/r:0;u=u<0?0:u>1?1:u;let h=Math.hypot(n-(o+u*d),t-(c+u*i));h<e&&(e=h)}return e}var xt=n=>n.inverter.type==="central",An=n=>!xt(n)&&n.inverter.placement==="station",En=[{v:"min",label:"최소 굵기"},{v:"econ",label:"경제 굵기"},{v:"fixed",label:"고정 굵기"}];function Tn(n){return()=>Ae(n).map(t=>({v:t.id,label:t.label}))}function Ps(n){return t=>dt(t.cables[n].family,n).sizes.map(s=>({v:s.s,label:`${s.s}㎟`}))}function Dn(n){return t=>{let s=dt(t.cables[n].family,n);return Object.entries(s.installs).map(([e,a])=>({v:e,label:a}))}}function fe(n,t,s,e=[]){let a=`cables.${n}`,o=c=>d=>s(d)&&(!c||c(d));return[{type:"group",label:t,show:s},{path:`${a}.family`,label:"종류",type:"select",options:Tn(n),wide:!0,show:s},{path:`${a}.mode`,label:"굵기 선정",type:"select",options:En,show:s,hint:"최소: 허용전류와 전압강하를 만족하는 가장 가는 굵기(한 조로 안 될 때만 병렬). 경제: 케이블비와 손실비의 합이 가장 작은 굵기. 고정: 지정한 굵기를 쓰고 병렬 수만 늘림."},{path:`${a}.size`,label:"굵기",type:"select",numeric:!0,options:Ps(n),show:o(c=>c.cables[n].mode==="fixed")},{path:`${a}.minSize`,label:"최소 굵기",type:"select",numeric:!0,options:Ps(n),show:o(c=>c.cables[n].mode!=="fixed")},{path:`${a}.vdLimit`,label:"전압강하 한도",unit:"%",step:.1,show:s},{path:`${a}.derate`,label:"허용전류 저감계수",step:.05,show:s,hint:"다조 포설·지중 온도·토양 열저항 보정을 한꺼번에 곱하는 값입니다."},{path:`${a}.install`,label:"포설 방식",type:"select",options:Dn(n),show:s,adv:!0},{path:`${a}.maxParallel`,label:"최대 병렬 조수",unit:"조",step:1,show:o(()=>n!=="dcString"),adv:!0},{path:`${a}.endAllow`,label:"단말 여유",unit:"m",step:1,show:s,adv:!0,hint:"회로 한쪽 방향마다 더하는 길이(입상·단말 처리)."},...e.map(c=>({...c,show:o(c.show)}))]}var As=[{id:"site",title:"부지 · 어레이",summary:(n,t)=>`${x(t.totals.dcKwp/1e3,1)} MWp · ${x(t.totals.areaHa,0)} ha`,fields:[{type:"custom",id:"siteShape"},{path:"site.aspect",label:"부지 가로세로비",step:.1,show:n=>n.site.mode!=="polygon",hint:"동서 길이 ÷ 남북 길이"},{path:"site.capToTarget",label:"목표 용량까지만 배치",type:"check",show:n=>n.site.mode==="polygon"},{path:"layout.dcMWp",label:"DC 용량",unit:"MWp",step:5},{path:"layout.rowPitch",label:"행 간격(피치)",unit:"m",step:.1},{path:"layout.tablesPerBand",label:"남북 도로 사이 구조물",unit:"개",step:1,hint:"남북 방향 관리도로 사이에 동서로 놓이는 구조물 수. 도로 간격을 정합니다."},{path:"layout.rowsPerBlock",label:"동서 도로 사이 행",unit:"행",step:1},{type:"readout",text:(n,t)=>`구조물 ${x(t.dims.tableLen,1)} × ${x(t.dims.tableDepth,1)} m · ${x(t.dims.tableKwp,1)} kWp · 남북 도로 간격 ${x(t.dims.bandW+n.layout.roadWidth,0)} m · ${x(t.totals.mwpPerHa,2)} MWp/ha`},{type:"group",label:"모듈",adv:!0},{path:"module.watt",label:"모듈 출력",unit:"W",step:5,adv:!0},{path:"module.length",label:"모듈 길이",unit:"m",step:.001,adv:!0},{path:"module.width",label:"모듈 폭",unit:"m",step:.001,adv:!0},{path:"module.vmp",label:"Vmp",unit:"V",step:.1,adv:!0},{path:"module.imp",label:"Imp",unit:"A",step:.01,adv:!0},{path:"module.isc",label:"Isc",unit:"A",step:.01,adv:!0},{type:"group",label:"구조물",adv:!0},{path:"table.modulesPerString",label:"스트링당 모듈",unit:"장",step:1,adv:!0},{path:"table.stringsPerTable",label:"구조물당 스트링",unit:"개",step:1,adv:!0},{path:"table.tiers",label:"모듈 단수",unit:"단",step:1,adv:!0},{path:"table.orientation",label:"모듈 방향",type:"select",options:[{v:"portrait",label:"세로"},{v:"landscape",label:"가로"}],adv:!0},{path:"layout.tilt",label:"경사각",unit:"°",step:1,adv:!0},{path:"layout.tableGap",label:"구조물 사이 간격",unit:"m",step:.1,adv:!0},{path:"layout.roadWidth",label:"도로 폭",unit:"m",step:.5,adv:!0},{path:"layout.setback",label:"경계 이격",unit:"m",step:1,adv:!0,hint:"부지 경계에서 어레이까지. 외곽 도로와 울타리 여유를 포함합니다."}]},{id:"inverter",title:"인버터",summary:(n,t)=>xt(n)?`센트럴 · 접속반 ${x(t.totals.nDevices)}대`:`${x(n.inverter.ratedKw)} kW × ${x(t.totals.nDevices)}대`,fields:[{path:"inverter.type",label:"형식",type:"seg",options:[{v:"string",label:"스트링 인버터"},{v:"central",label:"센트럴 + 접속반"}]},{path:"inverter.placement",label:n=>xt(n)?"접속반 위치":"인버터 배치",type:"seg",options:n=>xt(n)?[{v:"center",label:"어레이 내부"},{v:"roadside",label:"도로변"}]:[{v:"center",label:"어레이 내부"},{v:"roadside",label:"도로변"},{v:"station",label:"수배전반 옆"}],hint:"어레이 내부: 묶음 중심의 구조물에 설치. 도로변: 남북 도로 옆 행 끝에 설치. 수배전반 옆: 인버터를 변압기 옆에 모으고 DC 스트링을 거기까지 끌어옴."},{path:"inverter.ratedKw",label:"정격 출력",unit:"kW",step:5,show:n=>!xt(n)},{path:"inverter.maxKva",label:"최대 피상전력",unit:"kVA",step:1,show:n=>!xt(n),hint:"저압 케이블 전류 계산에 쓰는 값입니다."},{path:"inverter.acVoltage",label:"AC 출력 전압",unit:"V",step:10,show:n=>!xt(n)},{path:"inverter.combinerStrings",label:"접속반당 스트링",unit:"개",step:1,show:xt},{path:"inverter.dcAcRatio",label:"DC/AC 비",step:.01},{type:"readout",text:(n,t)=>xt(n)?`접속반 1대에 스트링 ${x(t.stringsPerDevice)}개 · 단지 AC ${x(t.totals.acKw/1e3,1)} MW`:`인버터 1대에 스트링 ${x(t.stringsPerDevice)}개 (${x(t.stringsPerDevice*t.dims.stringKwp,0)} kWp) · 단지 AC ${x(t.totals.acKw/1e3,1)} MW · 실제 DC/AC ${x(t.totals.dcAcRatio,2)}`}]},{id:"station",title:"22.9kV 수배전반",summary:(n,t)=>`${x(t.totals.nStations)}대 × ${x(t.totals.stationKva/1e3,2)} MVA`,fields:[{path:"station.count",label:"수배전반(변압기) 수",unit:"대",step:1,range:[1,80]},{type:"readout",text:(n,t)=>`1대 평균 ${x(t.totals.stationKva/1e3,2)} MVA · 최대 ${x(t.totals.stationKvaMax/1e3,2)} MVA · 기기 ${x(t.totals.nDevices/Math.max(1,t.totals.nStations),1)}대씩`},{path:"station.balanceTol",label:"용량 편차 허용",unit:"%",step:5,hint:"0 이면 모든 수배전반에 같은 수의 기기를 물립니다. 값을 키우면 가까운 기기끼리 묶기 쉬워져 저압 케이블이 줄어듭니다."},{path:"station.lvAtStation",label:"인버터~변압기 저압 길이",unit:"m",step:1,show:An},{type:"custom",id:"stationOverrides"}]},{id:"mv",title:"22.9kV 집전선로",summary:(n,t)=>`${{radial:"방사형",chain:"직렬",loop:"루프"}[n.mv.topology]} · 피더 ${x(t.totals.nFeeders)}`,fields:[{path:"mv.topology",label:"구성",type:"seg",options:[{v:"radial",label:"방사형"},{v:"chain",label:"직렬"},{v:"loop",label:"루프"}],hint:"방사형: 수배전반마다 변전소까지 단독 회선. 직렬: 피더 한도 안에서 수배전반을 차례로 연결. 루프: 직렬로 이은 끝을 변전소로 되돌려 양쪽에서 공급."},{path:"mv.feederMaxMva",label:"피더 1회선 한도",unit:"MVA",step:1},{path:"mv.substation.preset",label:"변전소(연계점) 위치",type:"select",options:[{v:"S",label:"남측 중앙"},{v:"N",label:"북측 중앙"},{v:"E",label:"동측 중앙"},{v:"W",label:"서측 중앙"},{v:"SW",label:"남서 모서리"},{v:"SE",label:"남동 모서리"},{v:"NW",label:"북서 모서리"},{v:"NE",label:"북동 모서리"},{v:"C",label:"어레이 중심"},{v:"custom",label:"직접 지정"}],hint:"배선도에서 S/S 표시를 끌어 옮겨도 됩니다."},{path:"mv.voltageKv",label:"집전 전압",unit:"kV",step:.1,adv:!0},{path:"mv.pf",label:"역률",step:.01,adv:!0}]},{id:"cables",title:"케이블",summary:n=>{let t=xt(n)?"dcMain":"lv";return`${kt[dt(n.cables[t].family,t).id].material==="Al"?"집전 알루미늄":"집전 동"} · ${dt(n.cables.mv.family,"mv").material==="Al"?"22.9kV 알루미늄":"22.9kV 동"}`},fields:[...fe("dcString","DC 스트링",()=>!0,[{path:"cables.dcString.returnRun",label:"일자 결선(리턴 케이블 포함)",type:"check",adv:!0,hint:"스트링 양 끝이 구조물 반대편에 있어 한쪽 극을 되돌려 와야 하는 결선이면 켭니다."}]),...fe("lv","저압 AC (인버터 → 변압기)",n=>!xt(n),[{path:"cables.lv.margin",label:"설계전류 여유율",step:.05,adv:!0}]),...fe("dcMain","DC 간선 (접속반 → 인버터)",xt),...fe("mv","22.9kV",()=>!0,[{path:"cables.mv.stdOnly",label:"한전 표준 굵기만 사용",type:"check",show:n=>dt(n.cables.mv.family,"mv").sizes.some(t=>!t.std)},{path:"cables.mv.taper",label:"구간별로 굵기 줄이기",type:"check",hint:"끄면 한 피더의 모든 구간에 가장 굵은 구간의 굵기를 씁니다."},{path:"cables.mv.margin",label:"설계전류 여유율",step:.05,adv:!0}]),{type:"group",label:"공통"},{path:"cables.slack",label:"경로 여유율",step:.01,hint:"도면상 경로 길이에 곱하는 값(굴곡·처짐·오차)."},{path:"cables.tempC",label:"계산 도체 온도",unit:"℃",step:5,adv:!0,hint:"전압강하와 손실을 계산할 때의 도체 온도. 20℃ 는 KEC 간이식(35.6·30.8)과 같은 기준입니다."}]},{id:"econ",title:"단가 · 손실",summary:n=>`동 ${x(n.econ.cuPrice)} · 알루미늄 ${x(n.econ.alPrice)} 원/kg`,fields:[{path:"econ.cuPrice",label:"전기동 단가",unit:"원/kg",step:500},{path:"econ.alPrice",label:"알루미늄 단가",unit:"원/kg",step:100},{type:"readout",text:()=>"케이블 단가는 금속 단가에 가공비를 얹어 추정합니다. 굵기별 단가는 아래 ‘케이블 DB’ 탭에서 직접 넣을 수 있습니다."},{type:"group",label:"손실 평가"},{path:"econ.energyPrice",label:"전력 판매 단가",unit:"원/kWh",step:5},{path:"econ.lossHours",label:"손실 등가시간",unit:"h/년",step:50,hint:"피크 손실(kW)에 곱해 연간 손실량을 구하는 시간. 일사 분포를 반영하면 연간 발전시간의 절반 안팎입니다."},{path:"econ.years",label:"평가 기간",unit:"년",step:1},{path:"econ.discount",label:"할인율",unit:"%",step:.5},{type:"group",label:"부대 비용 (선택)"},{path:"econ.includeTrench",label:"트렌치 공사비 포함",type:"check"},{path:"econ.trenchCost",label:"트렌치 단가",unit:"원/m",step:5e3,show:n=>n.econ.includeTrench},{path:"econ.includeStation",label:"수배전반 설비비 포함",type:"check"},{path:"econ.stationFixed",label:"수배전반 1대 고정비",unit:"백만원",step:10,show:n=>n.econ.includeStation},{path:"econ.transformerPerKva",label:"변압기 단가",unit:"원/kVA",step:1e3,show:n=>n.econ.includeStation}]}],It=[{id:"stations",label:"22.9kV 수배전반 수",path:"station.count",unit:"대",defaults:"6, 8, 10, 12, 16, 20, 25, 32, 40, 50"},{id:"inverterKw",label:"인버터 정격 (kW)",unit:"kW",defaults:"125, 200, 250, 320, 350",apply:(n,t)=>{n.inverter.maxKva=Math.round(t*(n.inverter.maxKva/Math.max(1,n.inverter.ratedKw))),n.inverter.ratedKw=t}},{id:"band",label:"남북 도로 사이 구조물 수",path:"layout.tablesPerBand",unit:"개",defaults:"4, 6, 8, 10, 14"},{id:"vd",label:"전압강하 한도 (%)",path:"cables.dcString.vdLimit|cables.lv.vdLimit|cables.dcMain.vdLimit",unit:"%",defaults:"1, 1.5, 2, 3"},{id:"feeder",label:"피더 1회선 한도 (MVA)",path:"mv.feederMaxMva",unit:"MVA",defaults:"10, 15, 20, 25"},{id:"pitch",label:"행 간격 (m)",path:"layout.rowPitch",unit:"m",defaults:"7, 8, 9, 10, 12"}],At=[{id:"none",label:"나누지 않음"},{id:"placement",label:"인버터 배치",path:"inverter.placement",values:["center","roadside","station"],names:{center:"어레이 내부",roadside:"도로변",station:"수배전반 옆"}},{id:"lvMetal",label:"저압 도체 재질",path:"cables.lv.family|cables.dcMain.family",values:["lv-al","lv-cu"],names:{"lv-al":"알루미늄","lv-cu":"동"}},{id:"mvMetal",label:"22.9kV 도체 재질",path:"cables.mv.family",values:["mv-cu","mv-al"],names:{"mv-cu":"동 (CNCV-W)","mv-al":"알루미늄 (TR-CNCE-W/AL)"}},{id:"topology",label:"22.9kV 구성",path:"mv.topology",values:["radial","chain","loop"],names:{radial:"방사형",chain:"직렬",loop:"루프"}},{id:"mode",label:"굵기 선정 방식",path:"cables.dcString.mode|cables.lv.mode|cables.dcMain.mode|cables.mv.mode",values:["min","econ"],names:{min:"최소 굵기",econ:"경제 굵기"}},{id:"type",label:"인버터 형식",path:"inverter.type",values:["string","central"],names:{string:"스트링",central:"센트럴"}}],zt=[{id:"cost",label:"케이블비",unit:"억원",scale:1e-8,parts:[{key:"costDcString",series:"dc"},{key:"costCollector",series:"col"},{key:"costMv",series:"mv"}]},{id:"len",label:"케이블 연장",unit:"km",scale:1,parts:[{key:"kmDcString",series:"dc"},{key:"kmCollector",series:"col"},{key:"kmMv",series:"mv"}]},{id:"total",label:"총비용 (케이블 + 손실 + 부대)",unit:"억원",scale:1e-8,parts:[{key:"costDcString",series:"dc"},{key:"costCollector",series:"col"},{key:"costMv",series:"mv"},{key:"costLoss",series:"loss"},{key:"costTrench",series:"trench"},{key:"costStation",series:"equip"}]},{id:"metal",label:"도체 중량",unit:"t",scale:1,parts:[{key:"cuTon",series:"cu"},{key:"alTon",series:"al"}]}],Q={dc:{label:"DC 스트링",color:"--s-dc"},col:{label:"집전 (저압 AC · DC 간선)",color:"--s-col"},mv:{label:"22.9kV",color:"--s-mv"},loss:{label:"손실 (현재가치)",color:"--s-loss"},trench:{label:"트렌치",color:"--s-trench"},equip:{label:"수배전반 설비",color:"--s-equip"},cu:{label:"동",color:"--s-cu"},al:{label:"알루미늄",color:"--s-al"}};function Es(n){let t=l("div",{class:"chart"}),s=[];for(let m of n.panels)for(let y of m.cols)for(let w of y.parts)w.value>0&&!s.includes(w.series)&&s.push(w.series);let e=Object.keys(Q).filter(m=>s.includes(m));e.length>1&&t.append(l("div",{class:"legend"},e.map(m=>l("span",{class:"legend-i"},l("i",{class:"sw",style:{background:`var(${Q[m].color})`}}),Q[m].label))));let a=0;for(let m of n.panels)for(let y of m.cols)a=Math.max(a,y.parts.reduce((w,k)=>w+Math.max(0,k.value),0));let o=Ie(a||1,4),c=Math.max(o,Math.ceil(a*1.02/o)*o),d=o>=1?0:o>=.1?1:2,i=l("div",{class:"chart-tip",hidden:!0}),r=l("div",{class:"chart-panels"}),u=n.height||220,h=18,p=38,f=44,v=u-h-p;return n.panels.forEach((m,y)=>{let w=m.cols.length,k=Math.max(30,Math.min(64,520/Math.max(1,w))),g=Math.min(24,k-10),T=y===0?f:12,S=T+w*k+10,$=wt("svg",{class:"chart-svg",width:S,height:u,viewBox:`0 0 ${S} ${u}`,role:"img","aria-label":m.title||n.unit}),M=C=>h+v-C/c*v;for(let C=0;C<=c+1e-9;C+=o)$.append(wt("line",{x1:T,x2:S-4,y1:M(C),y2:M(C),class:C===0?"axis":"grid"})),y===0&&$.append(wt("text",{x:T-6,y:M(C)+3.5,class:"tick","text-anchor":"end",text:x(C,d)}));y===0&&$.append(wt("text",{x:4,y:10,class:"tick",text:n.unit})),m.cols.forEach((C,I)=>{let P=T+I*k+k/2,N=C.parts.reduce((X,J)=>X+Math.max(0,J.value),0),z=wt("g",{class:`col${C.current?" current":""}`,tabindex:"0",role:"img","aria-label":`${C.label}: ${pt(N)} ${n.unit}`}),F=0,R=C.parts.filter(X=>X.value>0);R.forEach((X,J)=>{let nt=M(F+X.value),at=M(F);F+=X.value;let Vt=J===0?0:2,Pt=Math.max(0,at-nt-Vt);if(Pt<=0)return;let ft=J===R.length-1?Math.min(4,Pt/2,g/2):0;z.append(wt("path",{d:In(P-g/2,nt,g,Pt,ft),fill:`var(${Q[X.series].color})`}))}),C.mark&&z.append(wt("text",{x:P,y:M(N)-6,class:"mark","text-anchor":"middle",text:C.mark})),z.append(wt("rect",{x:P-k/2,y:h,width:k,height:v+6,fill:"transparent",class:"hit"}));let ot=wt("text",{x:P,y:u-p+16,class:`xlabel${C.current?" on":""}`,"text-anchor":"middle",text:C.label});$.append(z,ot);let rt=()=>{i.replaceChildren(l("div",{class:"tip-t",text:(m.title?`${m.title} · `:"")+C.label+(n.xUnit?` ${n.xUnit}`:"")}),...C.parts.filter(at=>at.value>0).slice().reverse().map(at=>l("div",{class:"tip-row"},l("i",{class:"key",style:{background:`var(${Q[at.series].color})`}}),l("span",{class:"tip-v",text:`${pt(at.value)} ${n.unit}`}),l("span",{class:"tip-k",text:Q[at.series].label}))),l("div",{class:"tip-row total"},l("span",{class:"tip-v",text:`${pt(N)} ${n.unit}`}),l("span",{class:"tip-k",text:"합계"}))),i.hidden=!1;let X=t.getBoundingClientRect(),J=z.getBoundingClientRect(),nt=J.left-X.left+J.width/2+10;nt+i.offsetWidth>X.width-4&&(nt=Math.max(4,J.left-X.left+J.width/2-i.offsetWidth-10)),i.style.left=`${nt}px`,i.style.top=`${Math.max(4,J.top-X.top+8)}px`},et=()=>{i.hidden=!0};z.addEventListener("pointerenter",rt),z.addEventListener("pointerleave",et),z.addEventListener("focus",rt),z.addEventListener("blur",et),C.onPick&&(z.classList.add("pick"),z.addEventListener("click",C.onPick),z.addEventListener("keydown",X=>{(X.key==="Enter"||X.key===" ")&&(X.preventDefault(),C.onPick())}))}),n.xTitle&&$.append(wt("text",{x:T+w*k/2,y:u-4,class:"tick","text-anchor":"middle",text:n.xTitle})),r.append(l("figure",{class:"chart-panel"},m.title?l("figcaption",{text:m.title}):null,$))}),t.append(l("div",{class:"chart-scroll"},r),i),t}function Ts(n){let t=l("div",{class:"chart"}),s=[];for(let v of n.rows)for(let m of v.parts)m.value>0&&!s.includes(m.series)&&s.push(m.series);let e=Object.keys(Q).filter(v=>s.includes(v));e.length>1&&t.append(l("div",{class:"legend"},e.map(v=>l("span",{class:"legend-i"},l("i",{class:"sw",style:{background:`var(${Q[v].color})`}}),Q[v].label))));let a=n.rows.map(v=>v.parts.reduce((m,y)=>m+Math.max(0,y.value),0)),o=Math.max(0,...a),c=Ie(o||1,4),d=Math.max(c,Math.ceil(o*1.001/c)*c),i=80,r=c>=1?0:c>=.1?1:2,u=l("div",{class:"chart-tip",hidden:!0}),h=l("div",{class:"hbar"}),p=()=>{let v=[];for(let m=0;m<=d+1e-9;m+=c)v.push(l("i",{class:m===0?"hbar-axis":"hbar-grid",style:{left:`${m/d*i}%`}}));return v};n.rows.forEach((v,m)=>{let y=a[m],w=v.parts.filter($=>$.value>0),k=l("div",{class:"hbar-track"},p(),w.map(($,M)=>l("b",{class:M===w.length-1?"end":"",style:{width:`calc(${$.value/d*i}% - ${M?2:0}px)`,marginLeft:M?"2px":"0",background:`var(${Q[$.series].color})`}})),l("span",{class:"hbar-v"},`${pt(y)} ${n.unit}`,v.mark?l("span",{class:"best",text:v.mark}):null)),g=l("div",{class:`hbar-row${v.current?" current":""}${v.onPick?" pick":""}`,tabindex:"0",role:v.onPick?"button":"img","aria-label":`${v.label}: ${pt(y)} ${n.unit}`},l("span",{class:"hbar-l",text:v.label}),k),T=()=>{u.replaceChildren(l("div",{class:"tip-t",text:v.label}),...w.map(C=>l("div",{class:"tip-row"},l("i",{class:"key",style:{background:`var(${Q[C.series].color})`}}),l("span",{class:"tip-v",text:`${pt(C.value)} ${n.unit}`}),l("span",{class:"tip-k",text:Q[C.series].label}))),l("div",{class:"tip-row total"},l("span",{class:"tip-v",text:`${pt(y)} ${n.unit}`}),l("span",{class:"tip-k",text:"합계"}))),u.hidden=!1;let $=t.getBoundingClientRect(),M=k.getBoundingClientRect();u.style.left=`${Math.max(4,Math.min($.width-u.offsetWidth-4,M.left-$.left+24))}px`,u.style.top=`${M.bottom-$.top+4}px`},S=()=>{u.hidden=!0};g.addEventListener("pointerenter",T),g.addEventListener("pointerleave",S),g.addEventListener("focus",T),g.addEventListener("blur",S),v.onPick&&(g.addEventListener("click",v.onPick),g.addEventListener("keydown",$=>{($.key==="Enter"||$.key===" ")&&($.preventDefault(),v.onPick())})),h.append(g)});let f=[];for(let v=0;v<=d+1e-9;v+=c)f.push(l("span",{style:{left:`${v/d*i}%`},text:x(v,r)}));return h.append(l("div",{class:"hbar-row ticks","aria-hidden":"true"},l("span",{class:"hbar-l",text:n.unit}),l("div",{class:"hbar-ticks"},f))),t.append(h,u),t}function In(n,t,s,e,a){return a<=0?`M${n},${t}h${s}v${e}h${-s}z`:`M${n},${t+e}v${-(e-a)}a${a},${a} 0 0 1 ${a},${-a}h${s-2*a}a${a},${a} 0 0 1 ${a},${a}v${e-a}z`}function me(n){let t=n.reduce((e,a)=>e+Math.max(0,a.value),0),s=l("div",{class:"split",role:"img","aria-label":n.filter(e=>e.value>0).map(e=>`${Q[e.series].label} ${x(e.value/(t||1)*100,0)}%`).join(", ")});for(let e of n)e.value>0&&s.append(l("i",{style:{flex:`${e.value/t} 1 0`,background:`var(${Q[e.series].color})`},title:`${Q[e.series].label} ${x(e.value/t*100,0)}%`}));return s}var Ke=n=>Ht[n].label;function Ds(n,t){let s=t.stat,e=t.collector,a=e==="dcMain"?"DC 간선":"저압",o=f=>f/1e3,c=[{series:"dc",value:s.dcString.cableLen},{series:"col",value:s[e].cableLen},{series:"mv",value:s.mv.cableLen}],d=[{series:"dc",value:s.dcString.cost},{series:"col",value:s[e].cost},{series:"mv",value:s.mv.cost}],i=["DC",a,"22.9kV"],r=(f,v,m=i)=>l("ul",{class:"kpi-keys"},f.map((y,w)=>l("li",null,l("i",{class:"sw",style:{background:`var(${Q[y.series].color})`}}),l("span",{class:"k",text:m[w]}),l("span",{class:"v",text:v(y.value)})))),u=[{series:"cu",value:t.totals.cuKg/1e3},{series:"al",value:t.totals.alKg/1e3}],h=(f,v,m,...y)=>l("div",{class:"kpi"},l("div",{class:"kpi-l",text:f}),l("div",{class:"kpi-v"},v,m?l("span",{class:"kpi-u",text:m}):null),...y),p=f=>l("p",{class:"kpi-n",text:f});Dt(n,h("케이블 총연장",x(o(t.totals.cableLen),0),"km",me(c),r(c,f=>`${pt(o(f))} km`)),h("케이블비",x(St(t.cost.cable),1),"억원",me(d),r(d,f=>`${pt(St(f))} 억원`)),h("도체 중량",x((t.totals.cuKg+t.totals.alKg)/1e3,0),"t",me(u),r(u,f=>`${pt(f)} t`,["동 (중성선 포함)","알루미늄"])),h("트렌치 연장",x(o(t.trench.total),1),"km",p(`${a} ${x(o(t.trench.lv),1)} km · 22.9kV ${x(o(t.trench.mv),1)} km · 공용 ${x(o(t.trench.shared),1)} km`),p(`한 트렌치 최대 ${a} ${x(t.trench.maxLv)}회선${t.atStation?` · DC ${x(t.trench.maxDc)}회로`:""}`)),h("피크 손실",x(t.totals.lossW/1e3,0),"kW",p(`AC 정격의 ${x(t.totals.lossPct,2)} % · 연 ${x(t.totals.lossMWhYr,0)} MWh`),p(`현재가치 ${x(St(t.cost.loss),1)} 억원`)),h("최대 전압강하 (경로 합)",x(t.totals.vdWorst,2),"%",p(`DC ${x(s.dcString.vdMax,2)} · ${a} ${x(s[e].vdMax,2)} · 22.9kV ${x(s.mv.vdMax,2)} %`)))}function Is(n,t){Mt(n),n.hidden=t.warnings.length===0;for(let s of t.warnings){let e=s.level==="error";ut(n,l("div",{class:`warn ${e?"crit":""}`},l("span",{class:"warn-i","aria-hidden":"true",text:e?"✕":"!"}),l("strong",{text:e?"확인 필요":"주의"}),l("span",{text:s.text})))}}function Wn(n){let t=[["구분","케이블","굵기(㎟)","병렬(조)","회로 수","회로 연장(km)","케이블 연장(km)","단가(원/m)","금액(억원)","동(t)","알루미늄(t)"]];for(let s of n.boq)t.push([Ke(s.cat),s.label,s.size,s.parallel,s.circuits,(s.circuitLen/1e3).toFixed(3),(s.cableLen/1e3).toFixed(3),Math.round(s.unitPrice),(s.cost/1e8).toFixed(3),(s.cuKg/1e3).toFixed(2),(s.alKg/1e3).toFixed(2)]);return t}function Ws(n,t,s){var h;Mt(n);let e=["구분","케이블","굵기","병렬","회로 수","회로 연장","케이블 연장","단가","금액","동","알루미늄"],a=["","","㎟","조","","km","km","원/m","억원","t","t"],o=l("table",{class:"tbl"});o.append(l("thead",null,l("tr",null,e.map((p,f)=>l("th",{class:f>=2?"r":""},p,a[f]?l("span",{class:"th-u",text:a[f]}):null)))));let c=l("tbody"),d="",i={circuits:0,circuitLen:0,cableLen:0,cost:0,cu:0,al:0},r={};for(let p of t.boq){let f=r[h=p.cat]||(r[h]={circuits:0,circuitLen:0,cableLen:0,cost:0,cu:0,al:0,rows:0});f.circuits+=p.circuits,f.circuitLen+=p.circuitLen,f.cableLen+=p.cableLen,f.cost+=p.cost,f.cu+=p.cuKg,f.al+=p.alKg,f.rows++}let u=p=>{let f=r[p];!f||f.rows<2||c.append(l("tr",{class:"sub"},l("td",null),l("td",{text:`${Ke(p)} 소계`}),l("td"),l("td"),l("td",{class:"r",text:x(f.circuits)}),l("td",{class:"r",text:x(f.circuitLen/1e3,2)}),l("td",{class:"r",text:x(f.cableLen/1e3,2)}),l("td"),l("td",{class:"r",text:x(St(f.cost),2)}),l("td",{class:"r",text:x(f.cu/1e3,1)}),l("td",{class:"r",text:x(f.al/1e3,1)})))};for(let p of t.boq){p.cat!==d&&d&&u(d);let f=p.cat!==d;d=p.cat;let v=p.cat==="dcString"?"dc":p.cat==="mv"?"mv":"col";c.append(l("tr",null,l("td",null,f?l("span",{class:"cat"},l("i",{class:"sw",style:{background:`var(${Q[v].color})`}}),Ke(p.cat)):null),l("td",{text:p.label}),l("td",{class:"r",text:x(p.size)}),l("td",{class:"r",text:x(p.parallel)}),l("td",{class:"r",text:x(p.circuits)}),l("td",{class:"r",text:x(p.circuitLen/1e3,2)}),l("td",{class:"r",text:x(p.cableLen/1e3,2)}),l("td",{class:"r",text:x(p.unitPrice)}),l("td",{class:"r",text:x(St(p.cost),2)}),l("td",{class:"r",text:p.cuKg>0?x(p.cuKg/1e3,1):""}),l("td",{class:"r",text:p.alKg>0?x(p.alKg/1e3,1):""}))),i.circuits+=p.circuits,i.circuitLen+=p.circuitLen,i.cableLen+=p.cableLen,i.cost+=p.cost,i.cu+=p.cuKg,i.al+=p.alKg}d&&u(d),o.append(c),o.append(l("tfoot",null,l("tr",null,l("td"),l("td",{text:"합계"}),l("td"),l("td"),l("td",{class:"r",text:x(i.circuits)}),l("td",{class:"r",text:x(i.circuitLen/1e3,1)}),l("td",{class:"r",text:x(i.cableLen/1e3,1)}),l("td"),l("td",{class:"r",text:x(St(i.cost),2)}),l("td",{class:"r",text:x(i.cu/1e3,1)}),l("td",{class:"r",text:x(i.al/1e3,1)})))),ut(n,l("div",{class:"panel-head"},l("p",{class:"panel-lede",text:"케이블 연장 = 도체 수(DC 2, 3상 3) × 병렬 조수 × 회로 길이. 회로 길이에는 경로 여유율과 단말 여유가 들어 있습니다. 접지선·통신선은 포함하지 않습니다."}),s.exportButtons("물량표",()=>he(Wn(t)))),l("div",{class:"tbl-wrap"},o))}function Vs(n,t,s){Mt(n);let e=t.collector==="dcMain"?"DC 간선":"저압",a=t.collector==="dcMain"?"접속반":"인버터",o=s.sel&&s.sel.type==="station"?s.sel.id:-1,c=s.sel&&s.sel.type==="feeder"?s.sel.id:-1,d=l("table",{class:"tbl"});d.append(l("thead",null,l("tr",null,["피더","경로","용량","구간","굵기","설계 전류","경로 길이","전압강하"].map((h,p)=>l("th",{class:p>=2&&p!==3&&p!==4?"r":"",text:h})))));let i=l("tbody");for(let h of t.feeders){let p=t.mvSegs.filter(v=>v.feeder===h.id),f=["S/S",...h.stations.map(ht)].join(" → ")+(t.params.mv.topology==="loop"?" → S/S":"");p.forEach((v,m)=>{let y=v.from<0?"S/S":ht(v.from),w=v.to<0?"S/S":ht(v.to),k=l("tr",{class:`pick${h.id===c?" on":""}${m===0?" first":""}`,tabindex:"0"},l("td",{text:m===0?`F${h.id+1}`:""}),l("td",{class:"path",text:m===0?f:""}),l("td",{class:"r",text:m===0?`${x(h.kva/1e3,1)} MVA`:""}),l("td",{text:`${y} → ${w}`}),l("td",{text:`${x(v.size)}㎟ × ${x(v.parallel)}조`}),l("td",{class:"r",text:`${x(v.Idesign,0)} A`}),l("td",{class:"r",text:`${x(v.route,0)} m`}),l("td",{class:"r",text:`${x(v.vdPct,3)} %`})),g=()=>s.select({type:"feeder",id:h.id});k.addEventListener("click",g),k.addEventListener("keydown",T=>T.key==="Enter"&&g()),i.append(k)})}d.append(i);let r=l("table",{class:"tbl"});r.append(l("thead",null,l("tr",null,["수배전반",`${a} 수`,"스트링","용량",`${e} 회로 길이 합`,"피더","순서","22.9kV 전압강하","위치 (x, y)"].map((h,p)=>l("th",{class:p>=1?"r":"",text:h})))));let u=l("tbody");for(let h of t.stations){let p=l("tr",{class:`pick${h.id===o?" on":""}`,tabindex:"0"},l("td",null,ht(h.id),h.manual?l("span",{class:"tag",text:"수동"}):null),l("td",{class:"r",text:x(h.devs.length)}),l("td",{class:"r",text:x(h.strings)}),l("td",{class:"r",text:`${x(h.kva/1e3,2)} MVA`}),l("td",{class:"r",text:h.colLen>0?`${x(h.colLen/1e3,2)} km`:"–"}),l("td",{class:"r",text:h.feeder>=0?`F${h.feeder+1}`:"–"}),l("td",{class:"r",text:h.order>=0?x(h.order+1):"–"}),l("td",{class:"r",text:`${x(h.vdMv,2)} %`}),l("td",{class:"r",text:`${x(h.x,0)}, ${x(h.y,0)}`})),f=()=>s.select({type:"station",id:h.id});p.addEventListener("click",f),p.addEventListener("keydown",v=>v.key==="Enter"&&f()),u.append(p)}r.append(u),ut(n,l("div",{class:"panel-head"},l("p",{class:"panel-lede",text:"행을 누르면 배선도에서 해당 피더나 수배전반 구역이 강조됩니다."})),l("h3",{class:"h3",text:`22.9kV 피더 ${x(t.feeders.length)}회선`}),l("div",{class:"tbl-wrap"},d),l("h3",{class:"h3",text:`수배전반 ${x(t.stations.length)}대`}),l("div",{class:"tbl-wrap"},r))}var Ks=[{group:"구성"},{label:"DC 용량",unit:"MWp",key:"dcMWp",d:1,plain:!0},{label:"AC 용량",unit:"MW",key:"acMW",d:1,plain:!0},{label:"현장 기기",unit:"대",key:"nDevices",d:0,plain:!0},{label:"수배전반",unit:"대",key:"nStations",d:0,plain:!0},{label:"22.9kV 피더",unit:"회선",key:"nFeeders",d:0,plain:!0},{group:"케이블 연장"},{label:"DC 스트링",unit:"km",key:"kmDcString",d:1},{label:"집전 (저압 AC · DC 간선)",unit:"km",key:"kmCollector",d:1},{label:"22.9kV",unit:"km",key:"kmMv",d:1},{label:"합계",unit:"km",key:"kmTotal",d:0,strong:!0},{group:"케이블비"},{label:"DC 스트링",unit:"억원",key:"costDcString",d:1,scale:1e-8},{label:"집전",unit:"억원",key:"costCollector",d:1,scale:1e-8},{label:"22.9kV",unit:"억원",key:"costMv",d:1,scale:1e-8},{label:"합계",unit:"억원",key:"costCable",d:1,scale:1e-8,strong:!0},{group:"물량 · 손실"},{label:"동",unit:"t",key:"cuTon",d:0},{label:"알루미늄",unit:"t",key:"alTon",d:0},{label:"트렌치 연장",unit:"km",key:"kmTrench",d:1},{label:"피크 손실",unit:"kW",key:"lossKw",d:0},{label:"손실 현재가치",unit:"억원",key:"costLoss",d:1,scale:1e-8},{label:"최대 전압강하 (경로 합)",unit:"%",key:"vdWorst",d:2},{group:"총비용"},{label:"케이블 + 손실 + 부대",unit:"억원",key:"costTotal",d:1,scale:1e-8,strong:!0}];function Os(n,t,s){Mt(n);let e=zt.find(r=>r.id===s.state.compareView)||zt[0],a=l("select",{id:"compare-view","aria-label":"차트 지표"},zt.map(r=>l("option",{value:r.id,text:r.label,selected:r.id===e.id})));a.addEventListener("change",()=>s.setState({compareView:a.value}));let o=t.filter(r=>r.summary),c=o.map(r=>{let u=e.parts.map(h=>({series:h.series,value:(r.summary[h.key]||0)*e.scale}));return{label:r.name,parts:u,current:r.active,onPick:()=>s.activate(r.id)}});if(c.length>1){let r=c.map(h=>h.parts.reduce((p,f)=>p+f.value,0)),u=Math.min(...r);c.forEach((h,p)=>{r[p]===u&&(h.mark="최소")})}let d=l("table",{class:"tbl cmp"});d.append(l("thead",null,l("tr",null,l("th",{text:"항목"}),o.map((r,u)=>l("th",{class:`r${r.active?" on":""}`},l("button",{type:"button",class:"linkish",text:r.name,onClick:()=>s.activate(r.id)}),u===0&&o.length>1?l("span",{class:"th-u",text:"기준"}):null)))));let i=l("tbody");for(let r of Ks){if(r.group){i.append(l("tr",{class:"grp"},l("th",{colspan:String(o.length+1),scope:"colgroup",text:r.group})));continue}let u=o.map(f=>(f.summary[r.key]||0)*(r.scale||1)),h=Math.min(...u),p=new Set(u.map(f=>f.toFixed(r.d))).size>1;i.append(l("tr",{class:r.strong?"strong":""},l("th",{scope:"row"},r.label,l("span",{class:"th-u",text:r.unit})),u.map((f,v)=>{let m=u[0],y=v>0&&!r.plain&&m>0?(f-m)/m*100:null;return l("td",{class:`r${o[v].active?" on":""}`},!r.plain&&p&&f===h&&o.length>1?l("span",{class:"best",text:"최소"}):null,x(f,r.d),y!==null&&Math.abs(y)>=.05?l("span",{class:"delta",text:`${y>0?"+":"−"}${x(Math.abs(y),1)}%`}):null)})))}d.append(i),ut(n,l("div",{class:"panel-head"},l("p",{class:"panel-lede",text:"위쪽 탭의 시나리오를 모두 같은 기준으로 계산해 나란히 놓았습니다. 첫 번째 시나리오가 증감률의 기준입니다. 이름이나 막대를 누르면 그 시나리오로 바뀝니다."}),l("div",{class:"filters"},l("label",{class:"filter",for:"compare-view"},"차트 지표",a),s.exportButtons("비교표",()=>he(Vn(o))))),o.length?Ts({rows:c,unit:e.unit}):l("p",{class:"empty",text:"계산 중입니다…"}),l("h3",{class:"h3",text:"배선도 나란히 보기"}),l("div",{class:"minimaps"},o.slice(0,8).map(r=>{let u=l("div",{class:"map mini"}),h=l("button",{type:"button",class:`minimap${r.active?" on":""}`,title:"이 시나리오로 바꾸기",onClick:()=>s.activate(r.id)},l("span",{class:"minimap-h"},l("strong",{text:r.name}),l("span",{text:`${x(r.summary.kmTotal,0)} km · ${x(St(r.summary.costCable),1)} 억원 · 수배전반 ${x(r.summary.nStations)}대`})),u);return r.result&&s.miniMap(u,r.result,r.name),h})),l("h3",{class:"h3",text:"항목별 비교"}),l("div",{class:"tbl-wrap"},d))}function Vn(n){let t=[["항목","단위",...n.map(s=>s.name)]];for(let s of Ks)s.group||t.push([s.label,s.unit,...n.map(e=>((e.summary[s.key]||0)*(s.scale||1)).toFixed(Math.max(s.d,2)))]);return t}function Ns(n,t){Mt(n);let s=t.state.sweep,e=It.find(M=>M.id===s.axis)||It[0],a=At.find(M=>M.id===s.series)||At[0],o=zt.find(M=>M.id===s.view)||zt[0],c=l("select",{id:"sweep-axis"},It.map(M=>l("option",{value:M.id,text:M.label,selected:M.id===e.id}))),d=l("input",{id:"sweep-values",type:"text",value:s.values[e.id]||e.defaults,spellcheck:"false",autocomplete:"off"}),i=l("select",{id:"sweep-series"},At.map(M=>l("option",{value:M.id,text:M.label,selected:M.id===a.id}))),r=l("select",{id:"sweep-view"},zt.map(M=>l("option",{value:M.id,text:M.label,selected:M.id===o.id}))),u=l("button",{type:"button",class:"btn primary",id:"sweep-run",text:t.sweepBusy?"계산 중…":"스윕 실행",disabled:t.sweepBusy}),h=l("span",{class:"status",id:"sweep-status",role:"status",text:t.sweepStatus||""});c.addEventListener("change",()=>t.setSweep({axis:c.value})),i.addEventListener("change",()=>t.setSweep({series:i.value})),r.addEventListener("change",()=>t.setSweep({view:r.value})),d.addEventListener("change",()=>t.setSweep({values:{...s.values,[e.id]:d.value}},!0)),d.addEventListener("keydown",M=>{M.key==="Enter"&&(t.setSweep({values:{...s.values,[e.id]:d.value}},!0),t.runSweep())}),u.addEventListener("click",()=>{t.setSweep({values:{...s.values,[e.id]:d.value}},!0),t.runSweep()}),ut(n,l("div",{class:"panel-head"},l("p",{class:"panel-lede",text:"현재 시나리오에서 변수 하나를 여러 값으로 바꿔 가며 계산합니다. 나눠 보기를 고르면 그 조건별로 같은 눈금의 차트가 나란히 놓입니다."}),l("div",{class:"filters"},l("label",{class:"filter",for:"sweep-axis"},"가로축 변수",c),l("label",{class:"filter grow",for:"sweep-values"},"값 (쉼표로 구분)",d),l("label",{class:"filter",for:"sweep-series"},"나눠 보기",i),l("label",{class:"filter",for:"sweep-view"},"지표",r),u,h)));let p=t.sweepResult;if(!p){ut(n,l("p",{class:"empty",text:"‘스윕 실행’을 누르면 결과가 여기에 표시됩니다."}));return}let f=It.find(M=>M.id===p.axisId)||e,v=At.find(M=>M.id===p.seriesId)||At[0],m=new Map;for(let M of p.rows){let C=M.s===null?"":String(M.s);m.has(C)||m.set(C,[]),m.get(C).push(M)}let y=[];for(let[M,C]of m){let I=C.map(z=>({label:String(z.x),parts:o.parts.map(F=>({series:F.series,value:(z.summary[F.key]||0)*o.scale})),current:p.currentX!=null&&Number(z.x)===Number(p.currentX)&&(z.s===null||z.s===p.currentS)})),P=I.map(z=>z.parts.reduce((F,R)=>F+R.value,0)),N=Math.min(...P);I[P.indexOf(N)].mark=`최소 ${pt(N)}`,y.push({title:M===""?"":v.names&&v.names[M]||M,cols:I})}ut(n,Es({panels:y,unit:o.unit,xTitle:f.label,xUnit:f.unit,height:250}));let w="집전",k=l("table",{class:"tbl"}),g=[f.label,...p.seriesId!=="none"?[v.label]:[],"수배전반","DC 스트링",w,"22.9kV","케이블 합계","케이블비","손실 현재가치","총비용","전압강하",""],T=["",...p.seriesId!=="none"?[""]:[],"대 × MVA","km","km","km","km","억원","억원","억원","%",""];k.append(l("thead",null,l("tr",null,g.map((M,C)=>l("th",{class:C===0||p.seriesId!=="none"&&C===1?"":"r"},M,T[C]?l("span",{class:"th-u",text:T[C]}):null)))));let S=l("tbody"),$=Math.min(...p.rows.map(M=>M.summary.costTotal));for(let M of p.rows){let C=M.summary,I=M.s===null?"":v.names&&v.names[String(M.s)]||String(M.s),P=l("button",{type:"button",class:"btn small",text:"시나리오로 추가"});P.addEventListener("click",()=>t.addScenarioFrom(M.params,`${f.label.replace(/\s*\(.*\)$/,"")} ${M.x}${I?` · ${I}`:""}`)),S.append(l("tr",null,l("td",{text:`${M.x}${f.unit?` ${f.unit}`:""}`}),p.seriesId!=="none"?l("td",{text:I}):null,l("td",{class:"r",text:`${x(C.nStations)} × ${x(C.stationMva,2)}`}),l("td",{class:"r",text:x(C.kmDcString,1)}),l("td",{class:"r",text:x(C.kmCollector,1)}),l("td",{class:"r",text:x(C.kmMv,1)}),l("td",{class:"r",text:x(C.kmTotal,0)}),l("td",{class:"r",text:x(St(C.costCable),1)}),l("td",{class:"r",text:x(St(C.costLoss),1)}),l("td",{class:"r"},C.costTotal===$?l("span",{class:"best",text:"최소"}):null,x(St(C.costTotal),1)),l("td",{class:"r"},x(C.vdWorst,2),C.errors?l("span",{class:"tag crit",text:"확인 필요"}):null),l("td",{class:"r"},P)))}k.append(S),ut(n,l("div",{class:"panel-head"},l("span"),t.exportButtons("스윕 결과",()=>he(Kn(p,f,v)))),l("div",{class:"tbl-wrap"},k))}function Kn(n,t,s){let e=[[t.label,s.id==="none"?"":s.label,"수배전반 수","수배전반 MVA","DC 스트링 km","집전 km","22.9kV km","케이블 합계 km","동 t","알루미늄 t","트렌치 km","케이블비 억원","손실 현재가치 억원","총비용 억원","최대 전압강하 %"]];for(let a of n.rows){let o=a.summary;e.push([a.x,a.s===null?"":s.names&&s.names[String(a.s)]||a.s,o.nStations,o.stationMva.toFixed(3),o.kmDcString.toFixed(2),o.kmCollector.toFixed(2),o.kmMv.toFixed(2),o.kmTotal.toFixed(2),o.cuTon.toFixed(1),o.alTon.toFixed(1),o.kmTrench.toFixed(2),(o.costCable/1e8).toFixed(3),(o.costLoss/1e8).toFixed(3),(o.costTotal/1e8).toFixed(3),o.vdWorst.toFixed(3)])}return e}function Bs(n,t,s){Mt(n);let e=t.params;ut(n,l("div",{class:"panel-head"},l("p",{class:"panel-lede",text:"굵기 선정에 쓰는 대표값입니다. 허용전류는 1회선 기준이며 시나리오의 저감계수가 곱해집니다. 단가는 금속 단가로 추정한 값이고, 견적 단가가 있으면 오른쪽 칸에 넣으면 그 값을 씁니다."})));let a=new Set(t.boq.map(o=>`${o.family}|${o.size}`));for(let o of Object.values(kt)){let c=Object.entries(o.installs),d=l("table",{class:"tbl db"});d.append(l("thead",null,l("tr",null,l("th",{class:"r"},"굵기",l("span",{class:"th-u",text:"㎟"})),c.map(([,r])=>l("th",{class:"r"},r,l("span",{class:"th-u",text:"A"}))),l("th",{class:"r"},"도체저항 20℃",l("span",{class:"th-u",text:"Ω/km"})),l("th",{class:"r"},"추정 단가",l("span",{class:"th-u",text:"원/m"})),l("th",{class:"r"},"단가 직접 입력",l("span",{class:"th-u",text:"원/m"})))));let i=l("tbody");for(let r of o.sizes){let u=`${o.id}|${r.s}`,h=Zt(o,r.s,e.econ,{}),p=e.cables.priceOverrides[u],f=l("input",{type:"number",id:`price-${o.id}-${r.s}`,min:"0",step:"100",placeholder:x(h),value:p==null?"":String(p),"aria-label":`${o.short} ${r.s}㎟ 단가`});f.addEventListener("change",()=>s.setPrice(u,f.value)),i.append(l("tr",{class:a.has(u)?"used":""},l("td",{class:"r"},x(r.s),r.std?null:l("span",{class:"tag",text:"표준 외"}),a.has(u)?l("span",{class:"tag on",text:"사용 중"}):null),c.map(([v])=>l("td",{class:"r"},x(r.amp[v]),r.est?l("span",{class:"approx",title:"추정·외삽값",text:"≈"}):null)),l("td",{class:"r",text:String(r.r20)}),l("td",{class:"r",text:x(h)}),l("td",{class:"r"},f)))}d.append(i),ut(n,l("h3",{class:"h3",text:o.label}),l("p",{class:"db-ref",text:`기준: ${o.ref}. ${o.note}`}),l("div",{class:"tbl-wrap"},d))}ut(n,l("p",{class:"db-ref",text:"≈ 표시는 공개 자료로 확인하지 못해 추정하거나 외삽한 허용전류입니다. 실제 설계에는 제조사 자료로 확인하세요."}))}var On=[["이 도구의 용도",["개념설계 단계에서 설계안끼리 케이블 물량과 경로를 비교하는 용도입니다. 상세설계 도면이나 내역서를 대신하지 않습니다.","같은 가정을 모든 안에 똑같이 적용하므로, 절대값보다 안 사이의 차이를 보는 데 적합합니다."]],["배치",["구조물은 동서로 길게 놓이고 남북으로 일정한 행 간격을 둡니다. 남북 도로와 동서 도로가 격자를 이루며, 외곽 도로는 부지 경계선을 따라 있다고 봅니다.","지형 고저차, 음영, 배수로, 기존 지장물은 반영하지 않습니다. 부지 경계는 ‘부지 편집’으로 고칠 수 있습니다.","스트링은 가까운 것끼리 묶습니다. 밴드를 구조물 몇 개 폭의 세로 띠로 나눠 띠를 따라가며 인버터(또는 접속반) 용량만큼씩 끊습니다."]],["케이블 경로와 길이",["DC 스트링: 구조물을 따라 동서로 간 뒤 인버터 위치에서 남북으로 꺾는 ㄱ자 경로. 인버터를 수배전반 옆에 모으면 행 끝 도로로 나와 도로망을 따라 수배전반까지 갑니다.","저압 AC·DC 간선·22.9kV: 도로망(남북·동서 도로와 외곽)을 따라가는 최단경로. 인버터가 어레이 내부에 있으면 행 사이 통로를 따라 가까운 도로로 나옵니다.","회로 길이 = 경로 길이 × 여유율 + 단말 여유. 케이블 연장 = 도체 수(DC 2, 3상 3) × 병렬 조수 × 회로 길이.","접지선, 중성선, 통신·제어 케이블, 모듈 간 연결선은 포함하지 않습니다.","트렌치 연장은 케이블이 지나는 도로망 구간 길이의 합입니다. 어레이 내부 인버터의 행 통로 구간도 포함합니다."]],["굵기 선정",["허용전류: 기준 허용전류 × 저감계수 × 병렬 저감(2조 0.90, 3조 0.80, 4조 0.75, 5조 이상 0.70 이하) ≥ 설계전류.","설계전류: DC 스트링 1.25 × Isc, DC 간선 1.25 × Isc × 스트링 수, 저압 AC 인버터 최대 피상전력 기준 전류 × 여유율, 22.9kV 하류 수배전반 용량 합 기준 전류 × 여유율.","전압강하: DC 2선식 2·I·R·L, 3상 √3·I·(R·cosφ + X·sinφ)·L. 도체 온도 20℃ 에서는 KEC 간이식(35.6·30.8)과 3% 안쪽으로 맞습니다.","22.9kV 는 피더 끝까지의 누적 전압강하가 한도 안에 들도록 구간별로 한도를 나눠 줍니다. 루프는 모든 구간을 피더 전체 부하로 선정합니다.","병렬 포설은 동 50㎟, 알루미늄 70㎟ 이상에서만 씁니다(KEC 123).","단락 전류에 대한 열적 강도, 보호 협조, 차단기 정격은 검토하지 않습니다."]],["수배전반과 피더",["수배전반 위치는 소속 기기까지의 도로망 거리 합이 가장 작은 도로 위 지점입니다. 전압강하 때문에 굵어지는 긴 회로에는 벌점을 줍니다.","용량 편차 허용 범위 안에서 기기를 수배전반에 나눕니다. 발견적 해법이라 수학적 최적을 보장하지는 않으며, 배선도에서 수배전반을 끌어 직접 고칠 수 있습니다.","22.9kV 피더는 피더 한도 안에서 경로 길이가 줄어드는 방향으로 수배전반을 묶고 순서를 정합니다.","수배전반 1대의 저압 모선 전류가 6,300 A 를 넘으면 경고합니다. 변압기 임피던스, 단락용량은 검토하지 않습니다."]],["손실과 비용",["손실은 설계 운전전류(DC 는 Imp, AC 는 인버터 최대 출력)에서의 I²R 입니다. 연간 손실량 = 피크 손실 × 손실 등가시간.","손실 현재가치 = 연간 손실량 × 전력 판매 단가 × 연금현가계수(평가 기간, 할인율).","케이블 단가는 금속 질량 × 금속 단가에 가공비와 절연 재료비를 얹은 추정식입니다. 시세 변동이 크므로 견적 단가를 넣어 쓰는 것을 권합니다.","트렌치 공사비와 수배전반 설비비는 ‘단가 · 손실’에서 켰을 때만 총비용에 들어갑니다."]],["케이블 데이터 출처",["저압: IEC 60364-5-52 표 B.52.5·B.52.12·B.52.13 (XLPE 90℃). 400㎟ 이상 지중값은 외삽.","22.9kV 동: 국내 제조사 공개 자료(관로 1공 3조 삼각배열, 지중 25℃, 1.0 K·m/W). 직매는 관로의 1.1배로 추정.","22.9kV 알루미늄(TR-CNCE-W/AL): 허용전류 공개 자료를 찾지 못해 동 도체 값에서 추정.","PV DC: EN 50618 표 A.3 (주위 60℃). 도체저항: IEC 60228."]]];function Rs(n){Mt(n),ut(n,l("div",{class:"notes"},On.map(([t,s])=>l("section",null,l("h3",{class:"h3",text:t}),l("ul",null,s.map(e=>l("li",{text:e})))))))}var zs=!0,Fs="pv-cable-planner:v1",ve=[["boq","물량표"],["stations","수배전반 · 피더"],["compare","시나리오 비교"],["sweep","스윕 분석"],["cables","케이블 DB"],["notes","계산 가정"]],Nn=0,ye=()=>`s${Date.now().toString(36)}${(Nn++).toString(36)}`;function _s(){let n=(t,s)=>{let e=bt(Ot);e.name=t;for(let[a,o]of Object.entries(s))Nt(e,a,o);return{id:ye(),params:e}};return[n("예시 A · 도로변 인버터",{}),n("예시 B · 어레이 내부 인버터",{"inverter.placement":"center"}),n("예시 C · 수배전반 40대",{"station.count":40})]}var E={scenarios:[],activeId:"",tab:"boq",layers:{zones:!0,dc:!0,col:!0,mv:!0,devices:!0,labels:!0},open:{site:!0,inverter:!0,station:!0,mv:!0,cables:!1,econ:!1},sweep:{axis:"stations",series:"placement",view:"cost",values:{}},compareView:"cost",sel:null},_={renaming:!1,armedDelete:!1,armedReset:!1,sweepBusy:!1,sweepStatus:"",sweepResult:null,mapMode:"select"},xe={},Wt=new Map,G=null,js=null,st=null,Oe=0,be=[];function Bn(){try{let n=localStorage.getItem(Fs);if(n){let t=JSON.parse(n);Array.isArray(t.scenarios)&&t.scenarios.length&&(E.scenarios=t.scenarios.filter(s=>s&&s.params).map(s=>({id:String(s.id||ye()),params:Hs(s.params)})),E.activeId=t.activeId,ve.some(s=>s[0]===t.tab)&&(E.tab=t.tab),Object.assign(E.layers,t.layers||{}),Object.assign(E.open,t.open||{}),t.sweep&&Object.assign(E.sweep,t.sweep,{values:{...t.sweep.values||{}}}),t.compareView&&(E.compareView=t.compareView))}}catch{}E.scenarios.length||(E.scenarios=_s()),E.scenarios.some(n=>n.id===E.activeId)||(E.activeId=E.scenarios[0].id)}function Hs(n){let t=te(n);return t.name=typeof n.name=="string"&&n.name.trim()?n.name.slice(0,60):"이름 없는 안",t}var Tt=We(()=>{try{localStorage.setItem(Fs,JSON.stringify({scenarios:E.scenarios,activeId:E.activeId,tab:E.tab,layers:E.layers,open:E.open,sweep:E.sweep,compareView:E.compareView}))}catch{}},400),lt=()=>E.scenarios.find(n=>n.id===E.activeId)||E.scenarios[0],j={scn:l("div",{class:"scn",id:"scenarios",role:"tablist","aria-label":"시나리오"}),params:l("div",{class:"params-body",id:"params"}),mapBox:l("div",{class:"map",id:"map"}),tools:l("div",{class:"map-tools",id:"map-tools"}),inspect:l("div",{class:"inspect",id:"inspect",hidden:!0}),title:l("div",{class:"titleblock",id:"titleblock"}),kpis:l("section",{class:"kpis",id:"kpis","aria-label":"핵심 수치"}),warnings:l("section",{class:"warnings",id:"warnings",hidden:!0}),tabs:l("nav",{class:"tabs",id:"tabs","aria-label":"결과 보기"}),panel:l("section",{class:"panel",id:"panel"}),data:l("div",{class:"data-body"}),fatal:l("div",{class:"fatal",id:"fatal",hidden:!0,role:"alert"})};function Rn(){document.getElementById("app").replaceChildren(l("header",{class:"top"},l("div",{class:"brand"},l("h1",{text:"태양광 단지 배선 비교기"}),l("p",{class:"lede",text:"22.9kV 수배전반을 얼마나 나누는지, 인버터를 어디에 두는지, 케이블 종류와 굵기를 어떻게 잡는지에 따라 케이블 물량과 경로가 어떻게 달라지는지 비교합니다. 개념설계용이며 상세설계를 대신하지 않습니다."})),l("details",{class:"data",id:"data-menu"},l("summary",{text:"저장 · 불러오기"}),j.data)),l("div",{class:"scn-bar"},j.scn),j.fatal,l("div",{class:"work"},l("aside",{class:"params","aria-label":"설계 조건"},l("h2",{class:"params-h",text:"설계 조건"}),j.params),l("main",{class:"stage"},l("section",{class:"mapcard","aria-label":"배선도"},j.tools,j.mapBox,j.inspect,j.title),j.kpis,j.warnings,j.tabs,j.panel)))}function oe(){Mt(j.scn);for(let n of E.scenarios){let t=n.id===E.activeId,s=l("div",{class:`scn-tab${t?" on":""}`});if(t&&_.renaming){let e=l("input",{type:"text",id:"scn-rename",value:n.params.name,maxlength:"60","aria-label":"시나리오 이름"}),a=o=>{_.renaming&&(_.renaming=!1,o&&e.value.trim()&&(n.params.name=e.value.trim()),Fn(n.id),oe(),qs(),E.tab==="compare"&&$t(),Tt())};e.addEventListener("keydown",o=>{o.key==="Enter"?a(!0):o.key==="Escape"&&a(!1)}),e.addEventListener("blur",()=>a(!0)),s.append(e),queueMicrotask(()=>{e.focus(),e.select()})}else s.append(l("button",{type:"button",class:"scn-name",role:"tab","aria-selected":t?"true":"false",text:n.params.name,onClick:()=>qt(n.id)}));t&&!_.renaming&&(s.append(l("button",{type:"button",class:"scn-act",text:"이름",title:"이름 바꾸기",onClick:()=>(_.renaming=!0,oe())}),l("button",{type:"button",class:"scn-act",text:"복제",title:"이 안을 복제해 새 시나리오 만들기",onClick:()=>Xs(n.params,`${n.params.name} 복사`)})),E.scenarios.length>1&&s.append(l("button",{type:"button",class:`scn-act${_.armedDelete?" danger":""}`,text:_.armedDelete?"삭제 확인":"삭제",title:"이 시나리오 삭제",onClick:()=>{if(!_.armedDelete){_.armedDelete=!0,oe(),setTimeout(()=>{_.armedDelete&&(_.armedDelete=!1,oe())},3500);return}_.armedDelete=!1;let e=E.scenarios.findIndex(a=>a.id===n.id);E.scenarios.splice(e,1),Wt.delete(n.id),qt(E.scenarios[Math.max(0,e-1)].id)}}))),j.scn.append(s)}}function qt(n){E.scenarios.some(t=>t.id===n)&&(E.activeId=n,E.sel=null,_.renaming=!1,_.armedDelete=!1,Et())}function Xs(n,t){let s=bt(n);s.name=t.slice(0,60);let e={id:ye(),params:s};E.scenarios.push(e),qt(e.id)}function zn(n,t){let s=lt().params;Nt(s,n,t),/^(site|layout|module|table|inverter)\.|^station\.(count|balanceTol)$/.test(n)&&(s.station.overrides={});let e=/^cables\.(\w+)\.family$/.exec(n);if(e){let a=e[1],o=dt(s.cables[a].family,a),c=o.sizes.map(i=>i.s),d=s.cables[a];d.size=c.reduce((i,r)=>Math.abs(r-d.size)<Math.abs(i-d.size)?r:i),c.includes(d.minSize)||(d.minSize=c.find(i=>i>=d.minSize)||c[0]),o.installs[d.install]||(d.install=Object.keys(o.installs)[0])}n==="mv.substation.preset"&&t==="custom"&&G&&G.substation&&(s.mv.substation.x=Math.round(G.substation.x),s.mv.substation.y=Math.round(G.substation.y)),n==="inverter.type"&&t==="central"&&s.inverter.placement==="station"&&(s.inverter.placement="roadside"),Ys()}var Ys=We(()=>Et(),70);function Fn(n){Wt.delete(n)}function Et(){let n=lt();try{G=Rt(n.params,xe),j.fatal.hidden=!0}catch(t){j.fatal.hidden=!1,j.fatal.textContent=`계산 중 오류가 났습니다: ${t&&t.message?t.message:t}. 방금 바꾼 값을 되돌려 보세요.`;return}Wt.set(n.id,{key:JSON.stringify(n.params),summary:Ut(G),result:G}),E.sel&&E.sel.type==="station"&&E.sel.id>=G.stations.length&&(E.sel=null),E.sel&&E.sel.type==="feeder"&&E.sel.id>=G.feeders.length&&(E.sel=null),oe(),js.sync(),st.setSelection(E.sel),st.setResult(G),Us(),qs(),Ds(j.kpis,G),Is(j.warnings,G),$t(),Tt()}function Ne(){let t=[["zones","구역 색","수배전반별로 어레이를 다른 색으로"],["dc","DC 스트링",""],["col","집전","인버터 → 변압기 저압 AC, 또는 접속반 → 인버터 DC 간선"],["mv","22.9kV",""],["devices","기기","인버터·접속반"],["labels","이름",""]].map(([a,o,c])=>{let d=l("button",{type:"button",class:`chip${E.layers[a]?" on":""}`,"aria-pressed":E.layers[a]?"true":"false",title:c||o},["dc","col","mv"].includes(a)?l("i",{class:"ln",style:{background:`var(${Q[a].color})`}}):null,o);return d.addEventListener("click",()=>{E.layers[a]=!E.layers[a],st.setLayers({[a]:E.layers[a]}),Ne(),Tt()}),d}),s=l("button",{type:"button",class:`chip sq${_.mapMode==="site"?" on":""}`,"aria-pressed":_.mapMode==="site"?"true":"false",text:"부지 편집",title:"부지 경계의 꼭짓점을 끌어 옮기거나 추가·삭제합니다"});s.addEventListener("click",()=>{_.mapMode=_.mapMode==="site"?"select":"site",st.setMode(_.mapMode),Ne()});let e=(a,o,c)=>l("button",{type:"button",class:"chip sq",title:o,"aria-label":o,text:a,onClick:c});Dt(j.tools,l("div",{class:"tool-group",role:"group","aria-label":"표시"},t),l("div",{class:"tool-group"},s,e("−","축소",()=>(st.userMoved=!0,st.zoomBy(1/1.4))),e("+","확대",()=>(st.userMoved=!0,st.zoomBy(1.4))),e("맞춤","부지 전체 보기",()=>(st.userMoved=!1,st.fit()))),_.mapMode==="site"?l("p",{class:"tool-hint",text:"네모(꼭짓점)를 끌어 옮기고, 변 가운데 동그라미를 끌면 꼭짓점이 추가됩니다. 꼭짓점 위에서 Delete 키를 누르면 지워집니다."}):null)}function Us(){let n=E.sel,t=G;if(!n||!t){j.inspect.hidden=!0,Mt(j.inspect);return}let s=t.collector==="dcMain"?"DC 간선":"저압",e=t.collector==="dcMain"?"접속반":"인버터",a=[],o=[];if(n.type==="station"){let c=t.stations[n.id];a.push(l("strong",{text:ht(c.id)}),`${e} ${x(c.devs.length)}대`,`${x(c.kva/1e3,2)} MVA`),c.colLen>0&&a.push(`${s} 회로 ${x(c.colLen/1e3,2)} km`),c.feeder>=0&&a.push(`피더 F${c.feeder+1}`),c.manual&&o.push(l("button",{type:"button",class:"btn small",text:"자동 위치로",onClick:()=>{delete lt().params.station.overrides[c.id],Et()}}))}else{let c=t.feeders[n.id],d=t.params.mv.topology==="loop";a.push(l("strong",{text:`F${c.id+1}`}),["S/S",...c.stations.map(ht)].join(" → ")+(d?" → S/S":""),`${x(c.kva/1e3,1)} MVA`,`경로 ${x(c.len/1e3,2)} km`,`전압강하 ${x(c.vdPct,2)} %`)}o.push(l("button",{type:"button",class:"btn small",text:"선택 해제",onClick:()=>Re(null)})),Dt(j.inspect,l("div",{class:"inspect-t"},a.map((c,d)=>[d?l("span",{class:"dot",text:"·"}):null,c])),l("div",{class:"inspect-a"},o)),j.inspect.hidden=!1}function Re(n){E.sel=n,st.setSelection(n),Us(),E.tab==="stations"&&$t()}function qs(){let n=G;if(!n)return;let t=n.params,s=n.collector==="dcMain"?"DC 간선":"저압 AC",e=(o,c)=>l("div",{class:"tb-cell"},l("span",{class:"tb-l",text:o}),l("span",{class:"tb-v",text:c})),a=(o,c,d)=>l("span",{class:"lg"},l("i",{class:o,style:d?{background:`var(${d})`}:null}),c);Dt(j.title,l("div",{class:"tb-legend","aria-label":"범례"},a("ln","DC 스트링","--s-dc"),a("ln",s,"--s-col"),a("ln thick","22.9kV","--s-mv"),a("mk st","수배전반"),a("mk ss","변전소(연계점)"),n.atStation?null:a("mk dv",n.collector==="dcMain"?"접속반":"인버터")),l("div",{class:"tb-cells"},e("시나리오",t.name),e("용량",`DC ${x(n.totals.dcKwp/1e3,1)} MWp · AC ${x(n.totals.acKw/1e3,1)} MW`),e("부지",`${x(n.totals.areaHa,1)} ha · 구조물 ${x(n.totals.nTables)} · 스트링 ${x(n.totals.nStrings)}`),e(n.collector==="dcMain"?"접속반":"인버터",n.collector==="dcMain"?`${x(n.totals.nDevices)}대 × 스트링 ${x(n.stringsPerDevice)}`:`${x(t.inverter.ratedKw)} kW × ${x(n.totals.nDevices)}대`),e("수배전반",`${x(n.totals.nStations)}대 × ${x(n.totals.stationKva/1e3,2)} MVA · 피더 ${x(n.totals.nFeeders)}회선`)))}function Be(){Dt(j.tabs,ve.map(([n,t])=>l("button",{type:"button",class:`tab${E.tab===n?" on":""}`,"aria-current":E.tab===n?"page":null,text:t,onClick:()=>{E.tab=n;try{history.replaceState(null,"",`#${n}`)}catch{}Be(),$t(),Tt()}})))}function _n(n,t){let s=l("span",{class:"status",role:"status"}),e=l("textarea",{class:"csv-fallback",rows:"5",readonly:!0,hidden:!0,"aria-label":`${n} CSV`}),a=l("button",{type:"button",class:"btn small",text:"CSV 복사"});a.addEventListener("click",async()=>{let c=t();await Ve(c)?(s.textContent="복사했습니다. 엑셀에 붙여넣으면 됩니다.",e.hidden=!0):(e.hidden=!1,e.value=c,e.select(),s.textContent="아래 내용을 직접 복사하세요.")});let o=[a];if(zs){let c=l("button",{type:"button",class:"btn small",text:"CSV 저장"});c.addEventListener("click",()=>Gs(`${n}.csv`,`\uFEFF${t()}`,"text/csv")),o.push(c)}return l("div",{class:"export"},o,s,e)}function Gs(n,t,s){let e=URL.createObjectURL(new Blob([t],{type:`${s};charset=utf-8`})),a=l("a",{href:e,download:n});document.body.append(a),a.click(),a.remove(),setTimeout(()=>URL.revokeObjectURL(e),1e3)}var ae={get state(){return E},get sel(){return E.sel},get sweepBusy(){return _.sweepBusy},get sweepStatus(){return _.sweepStatus},get sweepResult(){return _.sweepResult},exportButtons:_n,select:Re,activate:qt,addScenarioFrom:Xs,miniMap(n,t,s){let e=new ne(n,null,{static:!0,label:`${s} 배선도`});e.setLayers({...E.layers,labels:t.stations.length<=24}),e.setResult(t),be.push(e)},setState(n){Object.assign(E,n),$t(),Tt()},setSweep(n,t){Object.assign(E.sweep,n),t||$t(),Tt()},runSweep:Hn,setPrice(n,t){let s=lt().params.cables.priceOverrides,e=Number(t);t===""||!Number.isFinite(e)||e<0?delete s[n]:s[n]=e,Ys()}};function $t(){if(!G)return;let n=document.activeElement&&j.panel.contains(document.activeElement)?document.activeElement.id:"",t=E.tab;for(let s of be)s.destroy();if(be.length=0,t==="boq"?Ws(j.panel,G,ae):t==="stations"?Vs(j.panel,G,ae):t==="compare"?(Js(),Os(j.panel,E.scenarios.map(s=>{let e=Wt.get(s.id),a=e&&e.key===JSON.stringify(s.params);return{id:s.id,name:s.params.name,active:s.id===E.activeId,summary:a?e.summary:null,result:a?e.result:null}}),ae)):t==="sweep"?Ns(j.panel,ae):t==="cables"?Bs(j.panel,G,ae):Rs(j.panel),n){let s=document.getElementById(n);s&&s.focus()}}function Js(){if(Oe)return;let n=E.scenarios.find(t=>{let s=Wt.get(t.id);return!s||s.key!==JSON.stringify(t.params)});n&&(Oe=setTimeout(()=>{Oe=0;try{let t=Rt(n.params,xe);Wt.set(n.id,{key:JSON.stringify(n.params),summary:Ut(t),result:t})}catch{Wt.set(n.id,{key:JSON.stringify(n.params),summary:null,result:null})}E.tab==="compare"?$t():Js()},0))}function jn(n){let t=[];for(let s of String(n).split(/[\s,;]+/)){if(!s)continue;let e=Number(s);Number.isFinite(e)&&e>0&&!t.includes(e)&&t.push(e)}return t.sort((s,e)=>s-e).slice(0,24)}async function Hn(){if(_.sweepBusy)return;let n=E.sweep,t=It.find(i=>i.id===n.axis)||It[0],s=At.find(i=>i.id===n.series)||At[0],e=jn(n.values[t.id]||t.defaults);if(!e.length){_.sweepStatus="값을 하나 이상 넣으세요 (예: 8, 16, 32).",$t();return}let a=bt(lt().params),o=s.id!=="none",c=e.length*(o?s.values.length:1);_.sweepBusy=!0,_.sweepStatus=`0 / ${c}`,$t();let d=()=>new Promise(i=>setTimeout(i,0));await d();try{let i=await De(a,{path:t.path,apply:t.apply,values:e},o?{path:s.path,values:s.values}:null,xe,async r=>{let u=document.getElementById("sweep-status");u&&(u.textContent=`${r} / ${c}`),await d()});_.sweepResult={...i,axisId:t.id,seriesId:s.id,currentX:t.id==="inverterKw"?a.inverter.ratedKw:yt(a,t.path.split("|")[0]),currentS:o?yt(a,s.path.split("|")[0]):null},_.sweepStatus=`${c}개 조합 계산 완료 · 기준: ${a.name}`}catch(i){_.sweepStatus=`스윕 중 오류: ${i&&i.message?i.message:i}`}_.sweepBusy=!1,E.tab==="sweep"&&$t()}function Xn(){let n=l("select",{id:"f-site-shape"},l("option",{value:"auto",text:"자동 직사각형 (용량에 맞춤)"}),Object.entries(Bt).map(([i,r])=>l("option",{value:i,text:`예시 부지 · ${r.label}`})),l("option",{value:"custom",text:"직접 그리기 · 좌표 입력"})),t=l("textarea",{id:"f-site-coords",rows:"6",spellcheck:"false","aria-label":"부지 경계 좌표"}),s=l("p",{class:"f-msg",role:"status"}),e=l("button",{type:"button",class:"btn small",text:"좌표 적용"}),a=l("button",{type:"button",class:"btn small",text:"목표 용량에 맞게 크기 조절"}),o=l("details",{class:"coords",id:"site-coords-box"},l("summary",{text:"경계 좌표 (m, 한 줄에 x, y)"}),t,l("div",{class:"row"},e,a),s),c=l("p",{class:"f-readout",text:"배선도 위 ‘부지 편집’을 켜면 꼭짓점을 끌어서 모양을 고칠 수 있습니다."}),d=i=>{let r=lt().params;Object.assign(r.site,i),r.station.overrides={},s.textContent="",Et()};return n.addEventListener("change",()=>{n.value==="auto"?d({mode:"auto",preset:""}):Bt[n.value]?d({mode:"polygon",preset:n.value,polygon:bt(Bt[n.value].polygon)}):d({mode:"polygon",preset:"custom",polygon:G?G.site.poly.map(i=>[Math.round(i[0]),Math.round(i[1])]):bt(Bt.lshape.polygon)})}),e.addEventListener("click",()=>{let i=[];for(let r of t.value.split(`
+`)){let u=r.trim().match(/^(-?\d+(?:\.\d+)?)[\s,;]+(-?\d+(?:\.\d+)?)$/);if(u)i.push([Number(u[1]),Number(u[2])]);else if(r.trim()){s.textContent=`읽을 수 없는 줄이 있습니다: “${r.trim().slice(0,30)}”. 한 줄에 x, y 두 숫자를 적어 주세요.`;return}}if(i.length<3){s.textContent="꼭짓점이 세 개 이상 필요합니다.";return}d({mode:"polygon",preset:"custom",polygon:i}),s.textContent=`꼭짓점 ${i.length}개를 적용했습니다.`}),a.addEventListener("click",()=>{let i=lt().params,r=(i.site.polygon||G.site.poly).map(p=>[p[0],p[1]]);for(let p=0;p<4;p++){let f=bt(i);Object.assign(f.site,{mode:"polygon",polygon:r,capToTarget:!1});let v=Rt(f,xe),m=v.totals.targetKwp*1.03/Math.max(1,v.totals.fitKwp);if(Math.abs(m-1)<.012)break;let y=Math.sqrt(m);r=r.map(([w,k])=>[w*y,k*y])}let u=Math.min(...r.map(p=>p[0])),h=Math.min(...r.map(p=>p[1]));d({mode:"polygon",preset:"custom",polygon:r.map(([p,f])=>[Math.round(p-u),Math.round(f-h)])}),s.textContent="목표 용량이 조금 남게 들어가도록 부지 크기를 맞췄습니다."}),{el:l("div",{class:"f-custom"},l("label",{class:"f f-wide",for:"f-site-shape"},l("span",{class:"f-l",text:"부지 형상"}),l("span",{class:"f-c"},n)),o,c),sync(){let i=lt().params,r=i.site.mode==="polygon";n.value=r?Bt[i.site.preset]?i.site.preset:"custom":"auto",o.hidden=!r,r&&document.activeElement!==t&&i.site.polygon&&(t.value=i.site.polygon.map(u=>`${Math.round(u[0]*10)/10}, ${Math.round(u[1]*10)/10}`).join(`
+`)),r&&G&&G.totals.fitKwp&&(a.title=`지금 부지에는 최대 ${x(G.totals.fitKwp/1e3,1)} MWp 가 들어갑니다`)}}}function Yn(){let n=l("span"),t=l("button",{type:"button",class:"btn small",text:"자동 위치로 되돌리기"});return t.addEventListener("click",()=>{lt().params.station.overrides={},Et()}),{el:l("p",{class:"f-readout"},n," ",t),sync(){let e=Object.keys(lt().params.station.overrides||{}).length;n.textContent=e?`수동으로 옮긴 수배전반 ${e}곳.`:"배선도에서 수배전반(■)을 끌어 옮기면 그 위치로 다시 계산합니다.",t.hidden=e===0}}}function Un(){let n=l("textarea",{id:"data-json",rows:"6",spellcheck:"false","aria-label":"시나리오 JSON",placeholder:"내보내기를 누르면 여기에 시나리오가 텍스트로 나옵니다. 다른 곳에서 받은 텍스트를 붙여넣고 불러오기를 눌러도 됩니다."}),t=l("p",{class:"f-msg",role:"status"}),s=l("button",{type:"button",class:"btn small",text:"내보내기 (복사)"}),e=l("button",{type:"button",class:"btn small",text:"불러오기"}),a=l("button",{type:"button",class:"btn small",text:"예시로 초기화"}),o=()=>JSON.stringify({app:"pv-cable-planner",version:1,scenarios:E.scenarios.map(r=>r.params)},null,1);s.addEventListener("click",async()=>{n.value=o(),t.textContent=await Ve(n.value)?`시나리오 ${E.scenarios.length}개를 클립보드에 복사했습니다.`:"아래 텍스트를 직접 복사하세요.",n.select()});let c=r=>{try{let u=JSON.parse(r),h=Array.isArray(u)?u:Array.isArray(u.scenarios)?u.scenarios:u&&u.layout?[u]:null;if(!h||!h.length)throw new Error("시나리오가 들어 있지 않습니다");let p=h.map(f=>({id:ye(),params:Hs(f)}));E.scenarios.push(...p),t.textContent=`시나리오 ${p.length}개를 추가했습니다.`,qt(p[0].id)}catch(u){t.textContent=`불러오지 못했습니다: ${u.message}`}};e.addEventListener("click",()=>c(n.value)),a.addEventListener("click",()=>{if(!_.armedReset){_.armedReset=!0,a.textContent="모든 시나리오를 지우고 초기화",a.classList.add("danger"),setTimeout(()=>{_.armedReset=!1,a.textContent="예시로 초기화",a.classList.remove("danger")},4e3);return}_.armedReset=!1,E.scenarios=_s(),Wt.clear(),_.sweepResult=null,t.textContent="예시 시나리오로 되돌렸습니다.",qt(E.scenarios[0].id),a.textContent="예시로 초기화",a.classList.remove("danger")});let d=[s,e];if(zs){let r=l("button",{type:"button",class:"btn small",text:"파일로 저장"});r.addEventListener("click",()=>Gs("pv-cable-scenarios.json",o(),"application/json")),d.push(r)}let i=l("input",{type:"file",id:"data-file",accept:".json,application/json","aria-label":"시나리오 파일 열기"});i.addEventListener("change",()=>{let r=i.files&&i.files[0];if(!r)return;let u=new FileReader;u.onload=()=>c(String(u.result)),u.readAsText(r),i.value=""}),Dt(j.data,l("p",{class:"f-readout",text:"시나리오는 이 브라우저에 자동 저장됩니다. 다른 사람에게 넘기거나 백업하려면 텍스트로 내보내세요."}),l("div",{class:"row"},d,a),n,l("label",{class:"file",for:"data-file"},"JSON 파일 열기",i),t)}function qn(){Bn(),Rn();try{let t=(location.hash||"").replace("#","");ve.some(s=>s[0]===t)&&(E.tab=t)}catch{}st=new ne(j.mapBox,{select:Re,moveStation(t,s,e){lt().params.station.overrides[t]=[Math.round(s),Math.round(e)],Et()},moveSub(t,s){lt().params.mv.substation={preset:"custom",x:Math.round(t),y:Math.round(s)},Et()},editSite(t,s){let e=lt().params;Object.assign(e.site,{mode:"polygon",preset:"custom",polygon:t}),e.station.overrides={},(s||G&&G.ms<90)&&Et()}}),st.setLayers(E.layers),js=Ms(j.params,As,{params:()=>lt().params,result:()=>G,set:zn,custom:{siteShape:Xn,stationOverrides:Yn},isOpen:t=>!!E.open[t],setOpen:(t,s)=>{E.open[t]=s,Tt()}}),Ne(),Be(),Un(),Et();let n=()=>{st.refreshTheme();for(let t of be)t.refreshTheme()};try{matchMedia("(prefers-color-scheme: dark)").addEventListener("change",n),new MutationObserver(n).observe(document.documentElement,{attributes:!0,attributeFilter:["data-theme","class","style"]}),document.fonts&&document.fonts.ready&&document.fonts.ready.then(()=>st.draw())}catch{}window.addEventListener("pagehide",()=>Tt.flush()),document.addEventListener("visibilitychange",()=>{document.hidden&&Tt.flush()}),window.addEventListener("hashchange",()=>{let t=(location.hash||"").replace("#","");ve.some(s=>s[0]===t)&&t!==E.tab&&(E.tab=t,Be(),$t())})}qn();window.__pv={state:E,get map(){return st},get result(){return G}};})();
+
+</script>
+</body>
+</html>

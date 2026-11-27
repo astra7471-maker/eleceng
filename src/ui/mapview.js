@@ -1,0 +1,854 @@
+// 배선도: 부지·어레이·기기·케이블 경로를 캔버스에 그리고, 이동·확대·끌어 옮기기를 처리한다.
+
+import { cssVar, h, num } from './dom.js';
+
+const ZONES = 6;
+const COL_BUCKETS = [1, 2, 4, 8, 16]; // 집전 회선 수 구간 하한
+const COL_WIDTHS = [1.4, 2, 2.7, 3.4, 4.2];
+const DC_BUCKETS = [1, 8, 32, 128, 512];
+const DC_WIDTHS = [0.8, 1.4, 2.2, 3.2, 4.4];
+const COL_SHIFT = 2.5; // 집전 케이블을 비켜 그리는 픽셀
+const MV_SHIFT = 2.5; // 22.9kV 첫 줄을 비켜 그리는 픽셀
+
+function bucketOf(count, buckets) {
+  let b = 0;
+  for (let i = 0; i < buckets.length; i++) if (count >= buckets[i]) b = i;
+  return b;
+}
+
+export class MapView {
+  /**
+   * @param root 캔버스를 넣을 요소
+   * @param hooks {{ select:(sel:object|null)=>void, moveStation:(id:number,x:number,y:number,done:boolean)=>void,
+   *                 moveSub:(x:number,y:number,done:boolean)=>void, editSite:(poly:number[][],done:boolean)=>void }}
+   */
+  constructor(root, hooks, opts = {}) {
+    this.root = root;
+    this.hooks = hooks || {};
+    this.static = !!opts.static; // 미리보기용: 조작 없이 그리기만 한다
+    this.canvas = h('canvas', { class: `map-canvas${this.static ? ' static' : ''}`, tabindex: this.static ? null : '0', role: 'img', 'aria-label': opts.label || '배선도' });
+    this.tip = h('div', { class: 'map-tip', hidden: true });
+    root.append(this.canvas, this.tip);
+    this.ctx = this.canvas.getContext('2d');
+    this.layers = { tables: true, zones: true, dc: true, col: true, mv: true, devices: true, labels: true };
+    this.mode = 'select';
+    this.scale = 1;
+    this.ox = 0;
+    this.oy = 0;
+    this.r = null;
+    this.sel = null;
+    this.hover = null;
+    this.drag = null;
+    this.pinch = null;
+    this.pointers = new Map();
+    this.active = false;
+    this.bboxKey = '';
+    this.editPoly = null;
+    this.mvScreen = [];
+    this.colors = {};
+    this._frame = 0;
+    this._live = null;
+    this.readColors();
+
+    const c = this.canvas;
+    this._observer = new ResizeObserver(() => this.resize());
+    this._observer.observe(root);
+    if (this.static) return;
+    c.addEventListener('pointerdown', (e) => this.onDown(e));
+    c.addEventListener('pointermove', (e) => this.onMove(e));
+    c.addEventListener('pointerup', (e) => this.onUp(e));
+    c.addEventListener('pointercancel', (e) => this.onUp(e, true));
+    c.addEventListener('pointerleave', () => {
+      this.active = false;
+      this.setHover(null);
+    });
+    c.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    c.addEventListener('dblclick', (e) => {
+      const p = this.local(e);
+      this.zoomBy(e.shiftKey ? 1 / 1.6 : 1.6, p.x, p.y);
+    });
+    c.addEventListener('keydown', (e) => this.onKey(e));
+  }
+
+  destroy() {
+    this._observer.disconnect();
+    if (this._frame) cancelAnimationFrame(this._frame);
+    this._frame = 0;
+    this.r = null;
+  }
+
+  // ── 외부에서 부르는 것 ──────────────────────────────────────────
+  setResult(r) {
+    this.r = r;
+    if (!this.drag || this.drag.type !== 'vertex') this.editPoly = r.site.poly.map((p) => [p[0], p[1]]);
+    this.prep();
+    const bb = r.site.bbox;
+    const key = [bb.minX, bb.minY, bb.maxX, bb.maxY].map((v) => Math.round(v)).join(',');
+    if (key !== this.bboxKey && !this.drag) {
+      this.bboxKey = key;
+      this.fit();
+    }
+    if (this.sel && this.sel.type === 'station' && this.sel.id >= r.stations.length) this.sel = null;
+    if (this.sel && this.sel.type === 'feeder' && this.sel.id >= r.feeders.length) this.sel = null;
+    this.draw();
+  }
+
+  setLayers(layers) {
+    this.layers = { ...this.layers, ...layers };
+    this.draw();
+  }
+
+  setMode(mode) {
+    this.mode = mode;
+    this.setHover(null);
+    this.canvas.classList.toggle('editing', mode === 'site');
+    this.draw();
+  }
+
+  setSelection(sel) {
+    this.sel = sel;
+    this.draw();
+  }
+
+  refreshTheme() {
+    this.readColors();
+    this.draw();
+  }
+
+  fit() {
+    if (!this.r) return;
+    const W = this.canvas.clientWidth;
+    const H = this.canvas.clientHeight;
+    if (!W || !H) return;
+    const bb = this.r.site.bbox;
+    // 가장자리 수배전반의 이름표가 잘리지 않게 좌우 여백을 조금 더 둔다.
+    const padX = Math.max(30, Math.min(44, W * 0.06));
+    const padY = Math.max(22, Math.min(34, H * 0.06));
+    const bw = Math.max(1, bb.maxX - bb.minX);
+    const bh = Math.max(1, bb.maxY - bb.minY);
+    this.scale = Math.min((W - 2 * padX) / bw, (H - 2 * padY) / bh);
+    this.ox = (W - bw * this.scale) / 2 - bb.minX * this.scale;
+    this.oy = (H + bh * this.scale) / 2 + bb.minY * this.scale;
+    this.draw();
+  }
+
+  zoomBy(f, cx, cy) {
+    const W = this.canvas.clientWidth;
+    const H = this.canvas.clientHeight;
+    if (cx == null) cx = W / 2;
+    if (cy == null) cy = H / 2;
+    const ns = Math.min(40, Math.max(0.02, this.scale * f));
+    const k = ns / this.scale;
+    this.ox = cx - (cx - this.ox) * k;
+    this.oy = cy - (cy - this.oy) * k;
+    this.scale = ns;
+    this.draw();
+  }
+
+  // ── 준비 ────────────────────────────────────────────────────────
+  readColors() {
+    const names = ['map-bg', 'map-site', 'map-road', 'ink', 'ink-2', 'ink-3', 'surface', 'line-2', 's-dc', 's-col', 's-mv', 'table', 'sel'];
+    for (const n of names) this.colors[n] = cssVar(`--${n}`);
+    this.colors.zones = [];
+    for (let i = 1; i <= ZONES; i++) this.colors.zones.push(cssVar(`--zone-${i}`));
+    this.font = cssVar('--mono') || 'monospace';
+  }
+
+  prep() {
+    const r = this.r;
+    const N = r.stations.length;
+    // 이웃한 수배전반 구역끼리 다른 색이 되게 칠한다.
+    const zone = new Int32Array(N).fill(-1);
+    for (let i = 0; i < N; i++) {
+      const near = [];
+      for (let j = 0; j < N; j++) {
+        if (j === i) continue;
+        near.push([Math.hypot(r.stations[i].x - r.stations[j].x, r.stations[i].y - r.stations[j].y), j]);
+      }
+      near.sort((a, b) => a[0] - b[0]);
+      const used = new Set();
+      for (let k = 0; k < Math.min(5, near.length); k++) if (zone[near[k][1]] >= 0) used.add(zone[near[k][1]]);
+      let z = 0;
+      while (used.has(z) && z < ZONES - 1) z++;
+      zone[i] = used.has(z) ? i % ZONES : z;
+    }
+    this.zone = zone;
+
+    const hd = r.dims.tableDepth / 2;
+    this.tableAll = new Path2D();
+    this.tableZones = Array.from({ length: ZONES }, () => new Path2D());
+    this.tableByStation = Array.from({ length: N }, () => new Path2D());
+    for (let t = 0; t < r.tables.length; t++) {
+      const T = r.tables[t];
+      const dev = r.tableDev[t];
+      const st = dev >= 0 && r.devices[dev] ? r.devices[dev].station : -1;
+      this.tableAll.rect(T.x0, T.y - hd, T.x1 - T.x0, 2 * hd);
+      if (st >= 0) {
+        this.tableZones[zone[st]].rect(T.x0, T.y - hd, T.x1 - T.x0, 2 * hd);
+        this.tableByStation[st].rect(T.x0, T.y - hd, T.x1 - T.x0, 2 * hd);
+      }
+    }
+
+    this.sitePath = new Path2D();
+    r.site.poly.forEach((p, i) => (i ? this.sitePath.lineTo(p[0], p[1]) : this.sitePath.moveTo(p[0], p[1])));
+    this.sitePath.closePath();
+    this.roadPath = new Path2D();
+    const bb = r.site.bbox;
+    for (const x of r.site.roadsV) {
+      this.roadPath.moveTo(x, bb.minY);
+      this.roadPath.lineTo(x, bb.maxY);
+    }
+    for (const y of r.site.roadsH) {
+      this.roadPath.moveTo(bb.minX, y);
+      this.roadPath.lineTo(bb.maxX, y);
+    }
+
+    this.dcPath = new Path2D();
+    const a = r.dcPolys;
+    for (let i = 0; i < a.length; i += 6) {
+      this.dcPath.moveTo(a[i], a[i + 1]);
+      this.dcPath.lineTo(a[i + 2], a[i + 3]);
+      this.dcPath.lineTo(a[i + 4], a[i + 5]);
+    }
+    const b = r.dcRows;
+    for (let i = 0; i < b.length; i += 4) {
+      this.dcPath.moveTo(b[i], b[i + 1]);
+      this.dcPath.lineTo(b[i + 2], b[i + 3]);
+    }
+    const c = r.dcPartials;
+    for (let i = 0; i < c.length; i += 5) {
+      this.dcPath.moveTo(c[i], c[i + 1]);
+      this.dcPath.lineTo(c[i + 2], c[i + 3]);
+    }
+    this.dcEdges = DC_BUCKETS.map(() => new Path2D());
+    this.colEdges = COL_BUCKETS.map(() => new Path2D());
+    for (const e of r.edges) {
+      if (e.dc > 0) {
+        const p = this.dcEdges[bucketOf(e.dc, DC_BUCKETS)];
+        p.moveTo(e.x1, e.y1);
+        p.lineTo(e.x2, e.y2);
+      }
+      if (e.lv > 0) {
+        const p = this.colEdges[bucketOf(e.lv, COL_BUCKETS)];
+        p.moveTo(e.x1, e.y1);
+        p.lineTo(e.x2, e.y2);
+      }
+    }
+    this.colByStation = r.lvByStation.map((arr) => {
+      const p = new Path2D();
+      for (let i = 0; i < arr.length; i += 5) {
+        p.moveTo(arr[i], arr[i + 1]);
+        p.lineTo(arr[i + 2], arr[i + 3]);
+      }
+      return p;
+    });
+  }
+
+  resize() {
+    const c = this.canvas;
+    const W = c.clientWidth;
+    const H = c.clientHeight;
+    if (!W || !H) return;
+    const dpr = window.devicePixelRatio || 1;
+    const first = c.width === 0 || !this._sized;
+    if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) {
+      c.width = Math.round(W * dpr);
+      c.height = Math.round(H * dpr);
+    }
+    if (first || this._w !== W || this._h !== H) {
+      const hadSize = this._sized;
+      this._sized = true;
+      this._w = W;
+      this._h = H;
+      if (this.r && (!hadSize || !this.userMoved)) this.fit();
+      else this.draw();
+    }
+  }
+
+  draw() {
+    if (this._frame) return;
+    this._frame = requestAnimationFrame(() => {
+      this._frame = 0;
+      this.render();
+    });
+  }
+
+  // ── 그리기 ──────────────────────────────────────────────────────
+  render() {
+    const r = this.r;
+    const c = this.canvas;
+    const ctx = this.ctx;
+    const dpr = window.devicePixelRatio || 1;
+    const W = c.clientWidth;
+    const H = c.clientHeight;
+    if (!r || !W || !H) return;
+    const s = this.scale;
+    const col = this.colors;
+    const L = this.layers;
+    const k = this.static ? 0.6 : 1; // 미리보기에서는 기호를 작게
+    const X = (wx) => this.ox + wx * s;
+    const Y = (wy) => this.oy - wy * s;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = col['map-bg'];
+    ctx.fillRect(0, 0, W, H);
+
+    // 세계 좌표 (y 는 위가 북쪽). dx·dy 는 화면 픽셀 단위로 살짝 비켜 그릴 때 쓴다.
+    const worldSpace = (dx = 0, dy = 0) => ctx.setTransform(dpr * s, 0, 0, -dpr * s, dpr * (this.ox + dx), dpr * (this.oy + dy));
+    worldSpace();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.fillStyle = col['map-site'];
+    ctx.fill(this.sitePath);
+    ctx.save();
+    ctx.clip(this.sitePath);
+    ctx.strokeStyle = col['map-road'];
+    ctx.lineWidth = Math.max(r.params.layout.roadWidth, 1.5 / s);
+    ctx.lineCap = 'butt';
+    ctx.stroke(this.roadPath);
+    ctx.restore();
+    ctx.lineCap = 'round';
+
+    const selStation = this.sel && this.sel.type === 'station' ? this.sel.id : -1;
+    const selFeeder = this.sel && this.sel.type === 'feeder' ? this.sel.id : -1;
+    const dim = selStation >= 0 || selFeeder >= 0;
+
+    if (L.tables) {
+      if (L.zones) {
+        for (let z = 0; z < ZONES; z++) {
+          ctx.fillStyle = col.zones[z];
+          ctx.fill(this.tableZones[z]);
+        }
+      } else {
+        ctx.fillStyle = col.table;
+        ctx.fill(this.tableAll);
+      }
+    }
+    if (L.dc) {
+      ctx.strokeStyle = col['s-dc'];
+      ctx.globalAlpha = dim ? 0.22 : 0.5;
+      ctx.lineWidth = Math.min(1, Math.max(0.5, s * 0.5)) / s;
+      ctx.stroke(this.dcPath);
+      if (r.atStation) {
+        ctx.globalAlpha = dim ? 0.3 : 0.9;
+        for (let i = 0; i < this.dcEdges.length; i++) {
+          ctx.lineWidth = DC_WIDTHS[i] / s;
+          ctx.stroke(this.dcEdges[i]);
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (selStation >= 0 && this.tableByStation[selStation]) {
+      ctx.strokeStyle = col.ink;
+      ctx.lineWidth = 1 / s;
+      ctx.stroke(this.tableByStation[selStation]);
+    }
+    ctx.strokeStyle = col['ink-2'];
+    ctx.lineWidth = 1.25 / s;
+    ctx.stroke(this.sitePath);
+    if (L.col) {
+      // 같은 도로를 쓰는 22.9kV 와 겹치지 않게 집전 케이블은 도로 오른쪽·아래로 비켜 그린다.
+      worldSpace(COL_SHIFT, COL_SHIFT);
+      ctx.strokeStyle = col['s-col'];
+      ctx.globalAlpha = dim ? 0.3 : 1;
+      for (let i = 0; i < this.colEdges.length; i++) {
+        ctx.lineWidth = COL_WIDTHS[i] / s;
+        ctx.stroke(this.colEdges[i]);
+      }
+      ctx.globalAlpha = 1;
+      if (selStation >= 0 && this.colByStation[selStation]) {
+        ctx.lineWidth = 3.2 / s;
+        ctx.stroke(this.colByStation[selStation]);
+      }
+    }
+
+    // 화면 좌표
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.mvScreen = [];
+    if (L.mv) {
+      const lanes = Math.min(5, Math.max(1, r.feeders.length));
+      for (const g of r.mvSegs) {
+        const raw = [];
+        for (let i = 0; i < g.pts.length; i += 2) {
+          const px = X(g.pts[i]);
+          const py = Y(g.pts[i + 1]);
+          const n = raw.length;
+          if (n >= 2 && Math.abs(raw[n - 2] - px) < 0.01 && Math.abs(raw[n - 1] - py) < 0.01) continue;
+          raw.push(px, py);
+        }
+        if (raw.length < 4) continue;
+        // 피더마다 도로 왼쪽·위로 한 줄씩 비켜 그린다(같은 트렌치를 쓰는 피더가 겹치지 않게).
+        const shift = -(MV_SHIFT + (g.feeder % lanes) * 2.3) * k;
+        for (let i = 0; i < raw.length; i++) raw[i] += shift;
+        this.mvScreen.push({ seg: g, pts: raw });
+      }
+      const widthOf = (g) => (1.8 + Math.min(2.2, Math.sqrt(g.size * g.parallel) / 12)) * (this.static ? 0.75 : 1);
+      const strokeAll = (extra, style, alphaOf) => {
+        for (const m of this.mvScreen) {
+          ctx.globalAlpha = alphaOf(m.seg);
+          ctx.strokeStyle = style;
+          ctx.lineWidth = widthOf(m.seg) + extra;
+          ctx.beginPath();
+          ctx.moveTo(m.pts[0], m.pts[1]);
+          for (let i = 2; i < m.pts.length; i += 2) ctx.lineTo(m.pts[i], m.pts[i + 1]);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      };
+      const alpha = (g) => (selFeeder >= 0 ? (g.feeder === selFeeder ? 1 : 0.2) : selStation >= 0 ? 0.35 : 1);
+      strokeAll(2.4 * k, col.surface, (g) => Math.min(0.9, alpha(g)));
+      strokeAll(0, col['s-mv'], alpha);
+    }
+
+    if (L.devices && !r.atStation) {
+      const size = this.static ? 2 : s >= 1.2 ? 5 : s >= 0.5 ? 4 : 3;
+      ctx.fillStyle = col['ink-2'];
+      ctx.strokeStyle = col.surface;
+      ctx.lineWidth = 1;
+      for (const d of r.devices) {
+        const px = X(d.x);
+        const py = Y(d.y);
+        if (px < -10 || py < -10 || px > W + 10 || py > H + 10) continue;
+        ctx.globalAlpha = selStation >= 0 && d.station !== selStation ? 0.3 : 1;
+        ctx.fillRect(px - size / 2, py - size / 2, size, size);
+        if (size >= 5) ctx.strokeRect(px - size / 2, py - size / 2, size, size);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // 수배전반
+    const showLabels = L.labels && !this.static && (s >= 0.28 || r.stations.length <= 24);
+    ctx.font = `500 11px ${this.font}`;
+    ctx.textBaseline = 'middle';
+    for (const S of r.stations) {
+      const px = X(S.x);
+      const py = Y(S.y);
+      const on = S.id === selStation || (selFeeder >= 0 && S.feeder === selFeeder);
+      const faded = dim && !on;
+      ctx.globalAlpha = faded ? 0.45 : 1;
+      ctx.fillStyle = col.surface;
+      ctx.fillRect(px - 7 * k, py - 7 * k, 14 * k, 14 * k);
+      ctx.fillStyle = on ? col.sel : col.ink;
+      ctx.fillRect(px - 5 * k, py - 5 * k, 10 * k, 10 * k);
+      if (S.manual) {
+        ctx.strokeStyle = col['s-mv'];
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(px - 8 * k, py - 8 * k, 16 * k, 16 * k);
+      }
+      if (showLabels) {
+        const text = stationName(S.id);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = col.surface;
+        ctx.strokeText(text, px + 9, py - 8);
+        ctx.fillStyle = col.ink;
+        ctx.fillText(text, px + 9, py - 8);
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // 변전소(연계점)
+    if (r.substation) {
+      const px = X(r.substation.x);
+      const py = Y(r.substation.y);
+      ctx.fillStyle = col.surface;
+      ctx.beginPath();
+      ctx.arc(px, py, 11 * k, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = col.ink;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(px, py, 8 * k, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = col['s-mv'];
+      ctx.beginPath();
+      ctx.arc(px, py, 4 * k, 0, Math.PI * 2);
+      ctx.fill();
+      if (L.labels && !this.static) {
+        ctx.font = `600 11px ${this.font}`;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = col.surface;
+        ctx.strokeText('S/S', px + 13, py + 10);
+        ctx.fillStyle = col.ink;
+        ctx.fillText('S/S', px + 13, py + 10);
+      }
+    }
+
+    if (this.mode === 'site' && this.editPoly) this.renderSiteHandles(ctx, X, Y);
+    this.renderDecor(ctx, W, H);
+  }
+
+  renderSiteHandles(ctx, X, Y) {
+    const col = this.colors;
+    const P = this.editPoly;
+    ctx.strokeStyle = col.sel;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    P.forEach((p, i) => (i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1]))));
+    ctx.closePath();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    for (let i = 0; i < P.length; i++) {
+      const a = P[i];
+      const b = P[(i + 1) % P.length];
+      const mx = X((a[0] + b[0]) / 2);
+      const my = Y((a[1] + b[1]) / 2);
+      ctx.fillStyle = col.surface;
+      ctx.strokeStyle = col['ink-3'];
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(mx, my, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    for (const p of P) {
+      ctx.fillStyle = col.surface;
+      ctx.strokeStyle = col.sel;
+      ctx.lineWidth = 2;
+      ctx.fillRect(X(p[0]) - 5, Y(p[1]) - 5, 10, 10);
+      ctx.strokeRect(X(p[0]) - 5, Y(p[1]) - 5, 10, 10);
+    }
+  }
+
+  /** 축척 막대와 방위표 */
+  renderDecor(ctx, W, H) {
+    const col = this.colors;
+    const steps = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
+    let len = steps[steps.length - 1];
+    for (const v of steps) {
+      if (v * this.scale >= 64) {
+        len = v;
+        break;
+      }
+    }
+    const px = len * this.scale;
+    const x0 = 14;
+    const y0 = H - 16;
+    ctx.strokeStyle = col.ink;
+    ctx.fillStyle = col.ink;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0 - 5);
+    ctx.lineTo(x0, y0);
+    ctx.lineTo(x0 + px, y0);
+    ctx.lineTo(x0 + px, y0 - 5);
+    ctx.stroke();
+    ctx.font = `500 11px ${this.font}`;
+    ctx.textBaseline = 'alphabetic';
+    const label = len >= 1000 ? `${len / 1000} km` : `${len} m`;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = col['map-bg'];
+    ctx.strokeText(label, x0 + px + 6, y0 + 1);
+    ctx.fillText(label, x0 + px + 6, y0 + 1);
+
+    if (this.static) return; // 미리보기에는 축척 막대만
+    const nx = W - 24;
+    const ny = 30;
+    ctx.strokeStyle = col.ink;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(nx, ny + 12);
+    ctx.lineTo(nx, ny - 10);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(nx, ny - 14);
+    ctx.lineTo(nx - 4.5, ny - 5);
+    ctx.lineTo(nx + 4.5, ny - 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.font = `600 10px ${this.font}`;
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', nx - 3.5, ny + 20);
+  }
+
+  // ── 상호작용 ────────────────────────────────────────────────────
+  local(e) {
+    const b = this.canvas.getBoundingClientRect();
+    return { x: e.clientX - b.left, y: e.clientY - b.top };
+  }
+
+  world(x, y) {
+    return [(x - this.ox) / this.scale, (this.oy - y) / this.scale];
+  }
+
+  hitTest(x, y) {
+    const r = this.r;
+    if (!r) return null;
+    const X = (wx) => this.ox + wx * this.scale;
+    const Y = (wy) => this.oy - wy * this.scale;
+    if (this.mode === 'site' && this.editPoly) {
+      const P = this.editPoly;
+      for (let i = 0; i < P.length; i++) {
+        if (Math.abs(X(P[i][0]) - x) <= 9 && Math.abs(Y(P[i][1]) - y) <= 9) return { type: 'vertex', i };
+      }
+      for (let i = 0; i < P.length; i++) {
+        const b = P[(i + 1) % P.length];
+        if (Math.hypot(X((P[i][0] + b[0]) / 2) - x, Y((P[i][1] + b[1]) / 2) - y) <= 8) return { type: 'mid', i };
+      }
+      return null;
+    }
+    if (r.substation && Math.hypot(X(r.substation.x) - x, Y(r.substation.y) - y) <= 12) return { type: 'sub' };
+    let best = null;
+    let bd = 10;
+    for (const S of r.stations) {
+      const d = Math.max(Math.abs(X(S.x) - x), Math.abs(Y(S.y) - y));
+      if (d <= bd) {
+        bd = d;
+        best = { type: 'station', id: S.id };
+      }
+    }
+    if (best) return best;
+    if (this.layers.devices && !r.atStation) {
+      bd = 6;
+      for (const d of r.devices) {
+        const dd = Math.max(Math.abs(X(d.x) - x), Math.abs(Y(d.y) - y));
+        if (dd <= bd) {
+          bd = dd;
+          best = { type: 'device', id: d.id };
+        }
+      }
+      if (best) return best;
+    }
+    if (this.layers.mv) {
+      bd = 5;
+      for (const m of this.mvScreen) {
+        const d = distToPolyline(x, y, m.pts);
+        if (d <= bd) {
+          bd = d;
+          best = { type: 'mv', seg: m.seg };
+        }
+      }
+    }
+    return best;
+  }
+
+  onDown(e) {
+    if (e.button != null && e.button > 0) return;
+    const p = this.local(e);
+    this.active = true;
+    this.canvas.setPointerCapture(e.pointerId);
+    this.pointers.set(e.pointerId, p);
+    this.setHover(null);
+    if (this.pointers.size === 2) {
+      const [a, b] = Array.from(this.pointers.values());
+      this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, scale: this.scale };
+      this.drag = null;
+      return;
+    }
+    const hit = this.hitTest(p.x, p.y);
+    const base = { x0: p.x, y0: p.y, moved: false };
+    if (hit && hit.type === 'vertex') this.drag = { ...base, type: 'vertex', i: hit.i };
+    else if (hit && hit.type === 'mid') {
+      const P = this.editPoly;
+      const a = P[hit.i];
+      const b = P[(hit.i + 1) % P.length];
+      P.splice(hit.i + 1, 0, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+      this.drag = { ...base, type: 'vertex', i: hit.i + 1, moved: true };
+      this.draw();
+    } else if (hit && hit.type === 'station') this.drag = { ...base, type: 'station', id: hit.id };
+    else if (hit && hit.type === 'sub') this.drag = { ...base, type: 'sub' };
+    else this.drag = { ...base, type: 'pan', ox: this.ox, oy: this.oy, hit };
+  }
+
+  onMove(e) {
+    const p = this.local(e);
+    if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, p);
+    if (this.pinch && this.pointers.size >= 2) {
+      const [a, b] = Array.from(this.pointers.values());
+      const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      const target = this.pinch.scale * (d / this.pinch.d);
+      this.userMoved = true;
+      this.zoomBy(target / this.scale, (a.x + b.x) / 2, (a.y + b.y) / 2);
+      return;
+    }
+    const g = this.drag;
+    if (!g) {
+      this.setHover(this.hitTest(p.x, p.y), p);
+      return;
+    }
+    if (!g.moved && Math.hypot(p.x - g.x0, p.y - g.y0) < 4) return;
+    g.moved = true;
+    const [wx, wy] = this.world(p.x, p.y);
+    if (g.type === 'pan') {
+      this.userMoved = true;
+      this.ox = g.ox + (p.x - g.x0);
+      this.oy = g.oy + (p.y - g.y0);
+      this.draw();
+    } else if (g.type === 'station') this.live(() => this.hooks.moveStation(g.id, wx, wy, false));
+    else if (g.type === 'sub') this.live(() => this.hooks.moveSub(wx, wy, false));
+    else if (g.type === 'vertex') {
+      this.editPoly[g.i] = [Math.round(wx), Math.round(wy)];
+      this.draw();
+      this.live(() => this.hooks.editSite(this.editPoly.map((q) => [q[0], q[1]]), false));
+    }
+  }
+
+  onUp(e, cancelled) {
+    const p = this.local(e);
+    this.pointers.delete(e.pointerId);
+    if (this.pointers.size < 2) this.pinch = null;
+    const g = this.drag;
+    this.drag = null;
+    if (!g || cancelled) return;
+    const [wx, wy] = this.world(p.x, p.y);
+    if (!g.moved) {
+      if (g.type === 'station') this.hooks.select({ type: 'station', id: g.id });
+      else if (g.type === 'pan') {
+        const hit = g.hit;
+        if (hit && hit.type === 'mv') this.hooks.select({ type: 'feeder', id: hit.seg.feeder });
+        else if (hit && hit.type === 'device') this.hooks.select({ type: 'station', id: this.r.devices[hit.id].station });
+        else this.hooks.select(null);
+      }
+      return;
+    }
+    this._live = null;
+    if (g.type === 'station') this.hooks.moveStation(g.id, wx, wy, true);
+    else if (g.type === 'sub') this.hooks.moveSub(wx, wy, true);
+    else if (g.type === 'vertex') this.hooks.editSite(this.editPoly.map((q) => [q[0], q[1]]), true);
+  }
+
+  /** 끄는 동안의 재계산은 프레임당 한 번만 */
+  live(fn) {
+    const pending = this._live;
+    this._live = fn;
+    if (pending) return;
+    requestAnimationFrame(() => {
+      const f = this._live;
+      this._live = null;
+      if (f) f();
+    });
+  }
+
+  /** 편집 중인 꼭짓점 삭제(꼭짓점이 4개 이상일 때) */
+  removeVertex(i) {
+    if (!this.editPoly || this.editPoly.length <= 3) return;
+    this.editPoly.splice(i, 1);
+    this.hooks.editSite(this.editPoly.map((q) => [q[0], q[1]]), true);
+  }
+
+  onWheel(e) {
+    if (!(e.ctrlKey || e.metaKey || this.active)) return; // 지도를 한 번 누른 뒤에만 휠로 확대(페이지 스크롤 보호)
+    e.preventDefault();
+    const p = this.local(e);
+    this.userMoved = true;
+    this.zoomBy(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), p.x, p.y);
+  }
+
+  onKey(e) {
+    const step = 60;
+    if (e.key === '+' || e.key === '=') this.zoomBy(1.3);
+    else if (e.key === '-' || e.key === '_') this.zoomBy(1 / 1.3);
+    else if (e.key === '0') {
+      this.userMoved = false;
+      this.fit();
+    } else if (e.key === 'ArrowLeft') this.ox += step;
+    else if (e.key === 'ArrowRight') this.ox -= step;
+    else if (e.key === 'ArrowUp') this.oy += step;
+    else if (e.key === 'ArrowDown') this.oy -= step;
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && this.mode === 'site' && this.hover && this.hover.type === 'vertex') this.removeVertex(this.hover.i);
+    else return;
+    e.preventDefault();
+    this.draw();
+  }
+
+  setHover(hit, p) {
+    this.hover = hit;
+    const tip = this.tip;
+    if (!hit || !p) {
+      tip.hidden = true;
+      this.canvas.style.cursor = this.mode === 'site' ? 'crosshair' : '';
+      return;
+    }
+    this.canvas.style.cursor = hit.type === 'station' || hit.type === 'sub' || hit.type === 'vertex' || hit.type === 'mid' ? 'move' : 'pointer';
+    const content = this.tipContent(hit);
+    if (!content) {
+      tip.hidden = true;
+      return;
+    }
+    tip.replaceChildren(...content);
+    tip.hidden = false;
+    const W = this.canvas.clientWidth;
+    const H = this.canvas.clientHeight;
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    let tx = p.x + 14;
+    let ty = p.y + 14;
+    if (tx + tw > W - 6) tx = Math.max(6, p.x - tw - 12);
+    if (ty + th > H - 6) ty = Math.max(6, p.y - th - 12);
+    tip.style.left = `${tx}px`;
+    tip.style.top = `${ty}px`;
+  }
+
+  tipContent(hit) {
+    const r = this.r;
+    const row = (k, v) => h('div', { class: 'tip-row' }, h('span', { class: 'tip-v', text: v }), h('span', { class: 'tip-k', text: k }));
+    const colName = r.collector === 'dcMain' ? 'DC 간선' : '저압';
+    const devName = r.collector === 'dcMain' ? '접속반' : '인버터';
+    if (hit.type === 'station') {
+      const S = r.stations[hit.id];
+      if (!S) return null;
+      const out = [
+        h('div', { class: 'tip-t', text: `${stationName(S.id)} · ${num(S.kva / 1000, 2)} MVA` }),
+        row(`${devName} (스트링 ${num(S.strings)}개)`, `${num(S.devs.length)}대`),
+      ];
+      if (S.colLen > 0) out.push(row(`${colName} 회로 길이 합`, `${num(S.colLen / 1000, 2)} km`));
+      if (S.feeder >= 0) out.push(row(`피더 (변전소에서 ${S.order + 1}번째)`, `F${S.feeder + 1}`));
+      out.push(row('22.9kV 누적 전압강하', `${num(S.vdMv, 2)} %`));
+      out.push(h('div', { class: 'tip-n', text: S.manual ? '수동으로 옮긴 위치 · 끌어서 다시 옮기기' : '끌어서 위치 옮기기 · 눌러서 구역 보기' }));
+      return out;
+    }
+    if (hit.type === 'device') {
+      const d = r.devices[hit.id];
+      if (!d) return null;
+      return [
+        h('div', { class: 'tip-t', text: `${devName} ${num(d.id + 1)} → ${stationName(d.station)}` }),
+        row('스트링', `${num(d.strings)}개 · ${num(d.kwp, 0)} kWp`),
+        row(`${colName} 케이블`, d.colSize ? `${num(d.colSize)}㎟ × ${num(d.colN)}조 · ${num(d.colLen, 0)} m` : '–'),
+        row(`전압강하 DC + ${colName}`, `${num(d.vdDc, 2)} + ${num(d.vdCol, 2)} %`),
+      ];
+    }
+    if (hit.type === 'mv') {
+      const g = hit.seg;
+      const from = g.from < 0 ? 'S/S' : stationName(g.from);
+      const to = g.to < 0 ? 'S/S' : stationName(g.to);
+      return [
+        h('div', { class: 'tip-t', text: `F${g.feeder + 1} · ${from} → ${to}` }),
+        row('굵기', `${num(g.size)}㎟ × ${num(g.parallel)}조`),
+        row(`설계 전류 (${num(g.kvaDesign / 1000, 1)} MVA)`, `${num(g.Idesign, 0)} A`),
+        row('경로 길이', `${num(g.route, 0)} m`),
+        row('구간 전압강하', `${num(g.vdPct, 3)} %`),
+      ];
+    }
+    if (hit.type === 'sub') {
+      return [
+        h('div', { class: 'tip-t', text: '변전소 (연계점)' }),
+        row('22.9kV 피더', `${num(r.feeders.length)}회선`),
+        row('집전 용량', `${num(r.feeders.reduce((sum, f) => sum + f.kva, 0) / 1000, 1)} MVA`),
+        h('div', { class: 'tip-n', text: '끌어서 위치 옮기기' }),
+      ];
+    }
+    if (hit.type === 'vertex') return [h('div', { class: 'tip-n', text: '끌어서 옮기기 · Delete 로 삭제' })];
+    if (hit.type === 'mid') return [h('div', { class: 'tip-n', text: '끌어서 꼭짓점 추가' })];
+    return null;
+  }
+}
+
+export function stationName(id) {
+  return `T${String(id + 1).padStart(2, '0')}`;
+}
+
+function distToPolyline(x, y, pts) {
+  let best = Infinity;
+  for (let i = 0; i + 3 < pts.length; i += 2) {
+    const ax = pts[i];
+    const ay = pts[i + 1];
+    const dx = pts[i + 2] - ax;
+    const dy = pts[i + 3] - ay;
+    const l2 = dx * dx + dy * dy;
+    let t = l2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / l2 : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const d = Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+    if (d < best) best = d;
+  }
+  return best;
+}

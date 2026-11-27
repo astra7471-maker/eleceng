@@ -1,0 +1,17 @@
+{
+  "name": "pv-cable-planner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "대형 태양광 발전단지 배선(케이블 물량·경로) 개념 비교 도구",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --watch",
+    "cli": "node scripts/cli.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.65.1"
+  }
+}
