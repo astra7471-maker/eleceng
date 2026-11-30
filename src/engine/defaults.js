@@ -34,6 +34,7 @@ export const DEFAULT_PARAMS = {
     dcAcRatio: 1.1,
     placement: 'roadside', // 'center' 어레이 내부 | 'roadside' 도로변 | 'station' 수배전반 옆 집중 | 'auto' 비용 최적 위치
     combinerStrings: 24, // 센트럴: 접속반 1대당 스트링 수
+    count: 0, // 스트링 인버터 대수를 정해 줄 때(0 = 용량에서 계산). 견적기가 정한 대수와 맞출 때 쓴다
   },
   station: {
     count: 20, // 22.9kV 수배전반(변압기) 수
@@ -173,6 +174,7 @@ const LIMITS = {
   'inverter.acVoltage': [200, 1000],
   'inverter.dcAcRatio': [0.5, 2],
   'inverter.combinerStrings': [4, 64],
+  'inverter.count': [0, 100000],
   'station.count': [1, 400],
   'station.balanceTol': [0, 50],
   'station.lvAtStation': [0, 200],
@@ -308,6 +310,7 @@ export function normalizeParams(input) {
   for (const k of ['tablesPerBand', 'rowsPerBlock']) p.layout[k] = Math.round(p.layout[k]);
   for (const k of ['modulesPerString', 'stringsPerTable', 'tiers']) p.table[k] = Math.round(p.table[k]);
   p.inverter.combinerStrings = Math.round(p.inverter.combinerStrings);
+  p.inverter.count = Math.round(p.inverter.count);
   p.station.count = Math.round(p.station.count);
   if (p.inverter.maxKva < p.inverter.ratedKw) p.inverter.maxKva = p.inverter.ratedKw;
   if (!['center', 'roadside', 'station', 'auto'].includes(p.inverter.placement)) p.inverter.placement = 'roadside';

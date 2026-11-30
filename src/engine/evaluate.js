@@ -160,7 +160,7 @@ export function evaluate(input, cache = null) {
     warnings.push({ level: 'warn', text: `행 간격 ${p.layout.rowPitch} m 가 구조물 투영 폭 ${dims.tableDepth.toFixed(1)} m 보다 좁아 행이 겹칩니다.` });
   }
 
-  const kG = kL + JSON.stringify([p.inverter.type, isCentral ? p.inverter.combinerStrings : [p.inverter.ratedKw, p.inverter.dcAcRatio]]);
+  const kG = kL + JSON.stringify([p.inverter.type, isCentral ? p.inverter.combinerStrings : [p.inverter.ratedKw, p.inverter.dcAcRatio, p.inverter.count]]);
   const grouping = memo(cache, 'groups', kG, 6, () => buildGroups(p, layout));
 
   // ── 케이블 구분별 설정과 기준 회로 ────────────────────────────────

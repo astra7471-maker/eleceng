@@ -4,4 +4,4 @@ export { CABLE_FAMILIES, CABLE_CATEGORIES, MV_CLASSES, familiesFor, familyOf, mv
 export { tableDims } from './layout.js';
 export { runSweep } from './sweep.js';
 export { optimizeDesign, analyzeRuns, levelName, recost, sensitivity, OPT_DIMENSIONS, OBJECTIVES, SENS_FACTORS } from './optimize.js';
-export { HOST_DESIGN_PATHS, HOST_PRICE_PATHS, applyHostDesign, applyHostPrices, hostCatalog, hostExport } from './host.js';
+export { HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PRICE_PATHS, applyHostDesign, applyHostPrices, hostCatalog, hostExport, hostGcr, pitchForGcr } from './host.js';

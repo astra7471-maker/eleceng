@@ -8,6 +8,8 @@
 //   밖 → 안  design  { design, prices }     설계 조건이나 단가가 바뀜
 //   안 → 밖  state   { state }              화면 상태가 바뀜(바깥에서 저장)
 //   안 → 밖  result  { id, export }         지금 보고 있는 안의 물량 요약
+//   밖 → 안  eval    { id, name?, ref? }    그 안(지금 보고 있지 않아도 된다)의 물량 요약을 달라
+//   안 → 밖  evaluated { id, ask, ref, export }  eval 의 답. 그런 안이 없으면 id 가 비고, 계산하지 못하면 export 가 null
 
 const TAG = 'pvcp';
 

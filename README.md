@@ -86,6 +86,7 @@ dist/         빌드 결과 (단일 HTML)
 
 - 저장은 바깥 프로그램이 맡습니다. 이 브라우저 저장소는 쓰지 않고, 화면 상태를 바깥으로 보냅니다.
 - 설비용량·모듈·인버터 같은 공통 설계 조건은 바깥 프로그램 값으로 맞추고 입력을 잠급니다.
+- 바깥 프로그램이 지면피복률(GCR)을 주면 행 간격을 `경사 방향 모듈 길이 ÷ GCR` 로 정해, 바깥 프로그램의 부지면적 식(모듈 면적 ÷ GCR)과 같은 땅에 깝니다. 스트링 인버터 대수를 주면 그 대수로 스트링을 고르게 묶습니다(정격으로 나눈 스트링 수를 반올림해 대수가 몇 대씩 어긋나는 것을 막습니다).
 - 바깥 프로그램이 케이블 단가표를 주면 그 단가로 계산합니다. 단가표의 금속분은 금속 단가 가정을 따라 움직이므로 민감도 분석이 그대로 됩니다.
 - 지금 보고 있는 안의 물량(구분·굵기별 케이블 길이, 수배전반·피더 수, 트렌치 길이)을 계산할 때마다 바깥으로 보냅니다.
 
@@ -98,8 +99,12 @@ dist/         빌드 결과 (단일 HTML)
 | 밖 → 안 | `design` | 설계 조건이나 단가표가 바뀜 |
 | 안 → 밖 | `state` | 화면 상태가 바뀜(바깥에서 저장) |
 | 안 → 밖 | `result` | `id`, `export`: 지금 보는 안의 물량 요약 (`src/engine/host.js` 의 `hostExport`) |
+| 밖 → 안 | `eval` | `id`(없으면 `name`)로 가리킨 안의 물량 요약을 달라. 지금 보고 있지 않은 안이어도 됨. `ref`: 답에 그대로 돌려받을 표시(선택) |
+| 안 → 밖 | `evaluated` | `eval` 의 답. `id`(찾은 안, 없으면 빈 문자열), `ask`, `ref`, `export`(없거나 계산하지 못하면 null) |
 
-`design` 은 `{ dcMWp, moduleW, moduleL, moduleWd, modulesPerString, modulesPerTable, inverterType, inverterKw, dcAcRatio, combinerStrings, stationMva }`, `prices` 는 `{ cu0, al0, label, items: { '계열|굵기': { p, cu, al } } }` 입니다(`p` 단심 1 m 단가, `cu`·`al` 그중 금속 값에 비례하는 부분, `cu0`·`al0` 그때의 금속 단가 원/kg). 바깥 프로그램이 3초 안에 `init` 을 보내지 않으면 기본 배선안으로 시작합니다.
+`design` 은 `{ dcMWp, moduleW, moduleL, moduleWd, modulesPerString, modulesPerTable, inverterType, inverterKw, dcAcRatio, combinerStrings, stationMva, gcr, inverters }`(`gcr`·`inverters` 는 선택), `prices` 는 `{ cu0, al0, label, items: { '계열|굵기': { p, cu, al } } }` 입니다(`p` 단심 1 m 단가, `cu`·`al` 그중 금속 값에 비례하는 부분, `cu0`·`al0` 그때의 금속 단가 원/kg). 바깥 프로그램이 3초 안에 `init` 을 보내지 않으면 기본 배선안으로 시작합니다.
+
+`export` 에는 케이블 물량 말고도 `site`(부지면적 `areaM2`, 어레이가 차지하는 땅 `arrayM2`, 행 간격, GCR), `mv.equipPct`·`mv.termPct`(33kV 내부망일 때 22.9kV 설비·종단접속 단가에 얹는 할증 %, 22.9kV 면 0), 손실률과 최대 전압강하, 경고·오류 수가 들어 있습니다. 바깥 프로그램은 설계 조건이 바뀌면 `eval` 로 반영해 둔 안을 다시 계산시켜 물량을 새로 받습니다.
 
 ## 계산 방법 요약
 

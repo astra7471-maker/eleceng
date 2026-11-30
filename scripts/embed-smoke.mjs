@@ -90,6 +90,7 @@ try {
     lockedType: [...document.querySelectorAll('#f-inverter-type .seg-b')].every((b) => b.disabled),
     lockedCu: document.getElementById('f-econ-cuPrice').disabled,
     freeStations: !document.getElementById('f-station-count').disabled,
+    freePitch: !document.getElementById('f-layout-rowPitch').disabled,
     stored: Object.keys(localStorage).filter((k) => k.startsWith('pv-cable-planner')),
   }));
   check(ui.names.length === 4 && ui.names.every((n) => n.startsWith('배선안 ')), `기본 배선안 4개가 만들어짐 (${ui.names[0]})`);
@@ -100,6 +101,7 @@ try {
   check(ui.noteShown && /견적기의 설계 조건/.test(ui.note) && /시험 단가/.test(ui.note), '안내 줄에 설계 조건·단가 출처 표시');
   check(ui.lockedDc && ui.lockedKw && ui.lockedType && ui.lockedCu, '바깥에서 정하는 입력(용량·인버터·금속 단가)은 잠김');
   check(ui.freeStations, '수배전반 수는 여기서 바꿀 수 있음');
+  check(ui.freePitch, '지면피복률을 받지 않았으면 행 간격도 여기서 바꿀 수 있음');
   check(ui.stored.length === 0, '이 브라우저 저장소에는 저장하지 않음');
 
   const res = await a.page.evaluate(() => window.last('result'));
@@ -135,6 +137,37 @@ try {
   check(Math.abs(res3.export.capacity.dcKwp - 80000) < 800, `설계 조건 변경이 반영됨 (${(res3.export.capacity.dcKwp / 1000).toFixed(1)} MW)`);
   check(res3.export.counts.stations === 12, '설계 조건이 바뀌어도 여기서 정한 수배전반 수는 유지');
   check((await a.frame.evaluate(() => window.__pv.state.scenarios.every((s) => s.params.layout.dcMWp === 80))) === true, '모든 안에 반영');
+  // 지면피복률과 인버터 대수를 받으면 행 간격과 대수가 그 값을 따른다
+  const nRes1 = await a.page.evaluate(() => window.count('result'));
+  await a.page.evaluate((design) => window.send('design', { design }), { ...DESIGN, dcMWp: 80, gcr: 0.4, inverters: 266 });
+  await a.page.waitForFunction((n) => window.count('result') > n, nRes1, { timeout: 20000 });
+  const resG = await a.page.evaluate(() => window.last('result'));
+  check(Math.abs(resG.export.site.rowPitch - 11.96) < 0.01 && Math.abs(resG.export.site.gcr - 0.4) < 0.001, `지면피복률 0.40 → 행 간격 ${resG.export.site.rowPitch} m`);
+  check(resG.export.site.areaM2 > res3.export.capacity.areaHa * 1e4 * 1.2, `부지가 넓어짐 (${(resG.export.site.areaM2 / 1e4).toFixed(1)} ha ← ${res3.export.capacity.areaHa.toFixed(1)} ha)`);
+  check(resG.export.counts.inverters === 266, `인버터 대수가 받은 값 그대로 (${resG.export.counts.inverters}대 ← ${res3.export.counts.inverters}대)`);
+  const lockG = await a.frame.evaluate(() => ({ pitch: document.getElementById('f-layout-rowPitch').disabled, title: document.getElementById('f-layout-rowPitch').closest('.f').title || document.getElementById('f-layout-rowPitch').title, note: document.getElementById('host-note').textContent }));
+  check(lockG.pitch && /지면피복률/.test(lockG.title) && /지면피복률 0\.4/.test(lockG.note), '행 간격이 잠기고 까닭을 알려 줌');
+
+  // 지금 보고 있지 않은 안의 물량도 달라고 할 수 있다
+  const other = await a.frame.evaluate(() => {
+    const st = window.__pv.state;
+    const sc = st.scenarios.find((q) => q.id !== st.activeId);
+    return { id: sc.id, name: sc.params.name, active: st.activeId };
+  });
+  await a.page.evaluate((id) => window.send('eval', { id, ref: 'k1' }), other.id);
+  await a.page.waitForFunction(() => window.count('evaluated') > 0, null, { timeout: 20000 });
+  const ev = await a.page.evaluate(() => window.last('evaluated'));
+  check(ev.id === other.id && ev.ref === 'k1' && ev.export && ev.export.v === 1 && ev.export.name === other.name && ev.export.counts.inverters === 266, `다른 안(${other.name})의 물량을 받아 옴`);
+  check((await a.frame.evaluate(() => window.__pv.state.activeId)) === other.active, '보고 있던 안은 그대로');
+  await a.page.evaluate(() => window.send('eval', { id: 'no-such-plan' }));
+  await a.page.waitForFunction(() => window.count('evaluated') > 1, null, { timeout: 20000 });
+  const ev2 = await a.page.evaluate(() => window.last('evaluated'));
+  check(ev2.export === null && ev2.id === '' && ev2.ask === 'no-such-plan' && ev2.ref === null, '없는 안을 물으면 빈 답');
+  await a.page.evaluate((name) => window.send('eval', { id: 'gone', name }), other.name);
+  await a.page.waitForFunction(() => window.count('evaluated') > 2, null, { timeout: 20000 });
+  const ev3 = await a.page.evaluate(() => window.last('evaluated'));
+  check(ev3.id === other.id && ev3.export && ev3.export.name === other.name, '번호를 모르면 이름으로 찾음');
+
   // 단가표를 떼면 추정식으로 돌아간다
   const nRes2 = await a.page.evaluate(() => window.count('result'));
   await a.page.evaluate((design) => window.send('design', { design, prices: null }), { ...DESIGN, dcMWp: 80 });

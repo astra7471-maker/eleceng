@@ -16,7 +16,12 @@ export function stringsPerDevice(p, dims) {
 export function buildGroups(p, layout) {
   const { tables, dims } = layout;
   const spt = p.table.stringsPerTable;
-  const K = stringsPerDevice(p, dims);
+  const totalStrings = tables.length * spt;
+  // 스트링 인버터 대수가 정해져 있으면(inverter.count) 그 대수에 스트링을 고르게 나눈다.
+  // 정격으로 나눈 스트링 수를 반올림하면 대수가 용량 기준 대수와 몇 대씩 어긋나기 때문이다.
+  const fixed = p.inverter.type === 'central' ? 0 : Math.round(Number(p.inverter.count) || 0);
+  const nFixed = fixed > 0 ? Math.max(1, Math.min(fixed, totalStrings || 1)) : 0;
+  const K = nFixed ? Math.max(1, Math.ceil(totalStrings / nFixed)) : stringsPerDevice(p, dims);
   const tablesPerGroup = K / spt;
   const pitchRatio = p.layout.rowPitch / (dims.tableLen + p.layout.tableGap);
   const stripW = Math.min(p.layout.tablesPerBand, Math.max(1, Math.round(Math.sqrt(tablesPerGroup * pitchRatio))));
@@ -34,8 +39,7 @@ export function buildGroups(p, layout) {
     return A.col - B.col;
   });
 
-  const totalStrings = tables.length * spt;
-  const nGroups = Math.max(1, Math.ceil(totalStrings / K));
+  const nGroups = nFixed || Math.max(1, Math.ceil(totalStrings / K));
   const groups = [];
   const tableGroup = new Int32Array(tables.length).fill(-1);
   let oi = 0; // order 상의 현재 테이블

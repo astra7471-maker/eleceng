@@ -6,7 +6,8 @@ import { CABLE_CATEGORIES, CABLE_FAMILIES, priceBookEntry, unitPrice } from '../
 import { DEFAULT_PARAMS, clone, normalizeParams, setMvVoltage } from '../src/engine/defaults.js';
 import { evaluate, summarize } from '../src/engine/evaluate.js';
 import { recost } from '../src/engine/optimize.js';
-import { HOST_DESIGN_PATHS, applyHostDesign, applyHostPrices, hostCatalog, hostExport } from '../src/engine/host.js';
+import { HOST_DESIGN_PATHS, HOST_GCR_PATHS, applyHostDesign, applyHostPrices, hostCatalog, hostExport, hostGcr, pitchForGcr } from '../src/engine/host.js';
+import { tableDims } from '../src/engine/layout.js';
 
 // 견적기 기본 설계 조건(100 MW, 640 Wp, 스트링 인버터 300 kW, 스테이션 6.6 MVA)
 const HOST = { dcMWp: 100, moduleW: 640, moduleL: 2.382, moduleWd: 1.134, modulesPerString: 26, modulesPerTable: 52, inverterType: 'string', inverterKw: 300, dcAcRatio: 1, combinerStrings: 24, stationMva: 6.6 };
@@ -173,6 +174,112 @@ test('물량 내보내기: 견적 항목으로 옮길 길이·개수가 계산 �
   const xh = hostExport(evaluate(h));
   assert.equal(xh.mv.cls, '33');
   assert.ok(xh.cables.filter((k) => k.cat === 'mv').every((k) => /^mv33-/.test(k.family)));
+});
+
+test('지면피복률: 견적기의 GCR 에서 행 간격이 정해지고, 어레이가 차지하는 땅이 견적기 식과 맞는다', () => {
+  const p = clone(DEFAULT_PARAMS);
+  applyHostDesign(p, HOST, { seedStations: true });
+  const pitch0 = p.layout.rowPitch;
+  // GCR 을 주지 않으면 행 간격은 그대로다
+  assert.equal(pitch0, DEFAULT_PARAMS.layout.rowPitch);
+  assert.equal(hostGcr(HOST), null);
+  for (const bad of [0, -1, 1, 1.2, 'x', null]) assert.equal(hostGcr({ gcr: bad }), null, String(bad));
+
+  p.station.overrides = { 0: [1, 1] };
+  assert.equal(applyHostDesign(p, { ...HOST, gcr: 0.4 }), true);
+  // 2단 세로배열: 경사 방향 길이 = 2 × 2.382 + 0.02
+  assert.ok(Math.abs(p.layout.rowPitch - (2 * 2.382 + 0.02) / 0.4) < 0.006, `행 간격 ${p.layout.rowPitch}`);
+  assert.equal(p.layout.rowPitch, pitchForGcr(p, 0.4));
+  assert.ok(Math.abs(tableDims(p).gcr - 0.4) < 0.001);
+  assert.deepEqual(p.station.overrides, {}, '배치가 달라지므로 손으로 옮긴 위치는 지운다');
+  assert.equal(applyHostDesign(p, { ...HOST, gcr: 0.4 }), false, '같은 값이면 바뀐 것이 없다');
+  assert.deepEqual(HOST_GCR_PATHS, ['layout.rowPitch']);
+  // 아주 촘촘하거나 성긴 값도 계산이 깨지지 않는 범위로 자른다
+  assert.equal(pitchForGcr(p, 0.05), 40);
+  assert.ok(pitchForGcr(p, 0.95) >= 2);
+
+  const r = evaluate(p);
+  const x = hostExport(r);
+  // 견적기: 어레이 땅 = 모듈 면적 ÷ GCR. 모듈 사이 틈(2 cm)만큼만 다르다
+  const modules = r.totals.nTables * 52;
+  const hostArray = (modules * 2.382 * 1.134) / 0.4;
+  assert.ok(Math.abs(x.site.arrayM2 / hostArray - 1) < 0.03, `어레이 ${x.site.arrayM2} vs ${hostArray}`);
+  // 부지는 도로·이격만큼 더 크고, 견적기의 부대면적 30% 안쪽이다
+  assert.ok(x.site.areaM2 > x.site.arrayM2 * 1.02 && x.site.areaM2 < hostArray * 1.3, `부지 ${x.site.areaM2}`);
+  assert.ok(Math.abs(x.site.gcr - 0.4) < 0.001);
+  assert.equal(x.site.rowPitch, p.layout.rowPitch);
+  assert.ok(Math.abs(x.site.areaM2 / 1e4 - x.capacity.areaHa) < 1e-9);
+
+  // 행 간격이 넓어지면 남북으로 가는 케이블이 길어진다
+  const q = clone(p);
+  q.layout.rowPitch = pitch0;
+  const x0 = hostExport(evaluate(q));
+  const km = (xx, cls) => xx.cables.filter((c) => c.cls === cls).reduce((a, c) => a + c.conductorM, 0) / 1000;
+  assert.ok(km(x, 'aclv') > km(x0, 'aclv'), '저압');
+  assert.ok(km(x, 'acmv') > km(x0, 'acmv'), '내부망');
+  assert.ok(x.site.areaM2 > x0.site.areaM2);
+});
+
+test('인버터 대수: 견적기가 정한 대수 그대로 묶고, 교류 용량도 그 대수 × 정격이 된다', () => {
+  // 320 kW 인버터: 스트링 수를 반올림하면(19개) 용량 기준 대수(312대)보다 여러 대 많아진다
+  const H = { ...HOST, inverterKw: 320 };
+  const p = clone(DEFAULT_PARAMS);
+  applyHostDesign(p, H, { seedStations: true });
+  const auto = evaluate(p);
+  assert.ok(auto.totals.nDevices > 312, `자동 ${auto.totals.nDevices}`);
+
+  assert.equal(applyHostDesign(p, { ...H, inverters: 312 }), true);
+  assert.equal(p.inverter.count, 312);
+  const r = evaluate(p);
+  assert.equal(r.totals.nDevices, 312);
+  assert.ok(Math.abs(r.totals.acKw - 312 * 320) < 1e-6);
+  assert.equal(hostExport(r).counts.inverters, 312);
+  // 스트링은 하나도 빠지지 않고, 인버터마다 고르게(차이 1 이하) 물린다
+  const per = r.devices.map((d) => d.strings);
+  assert.equal(per.reduce((a, b) => a + b, 0), r.totals.nStrings);
+  assert.ok(Math.max(...per) - Math.min(...per) <= 1);
+  assert.equal(r.stations.reduce((a, S) => a + S.devs.length, 0), 312);
+  // 같은 대수를 다시 주면 바뀐 것이 없고, 대수를 주지 않으면 그대로 둔다
+  assert.equal(applyHostDesign(p, { ...H, inverters: 312 }), false);
+  applyHostDesign(p, H);
+  assert.equal(p.inverter.count, 312);
+  // 이상한 값이면 자동으로 돌아간다
+  applyHostDesign(p, { ...H, inverters: 0 });
+  assert.equal(p.inverter.count, 0);
+  // 센트럴이면 쓰지 않는다(접속반 수는 스트링 수에서 정해진다)
+  const c = clone(DEFAULT_PARAMS);
+  applyHostDesign(c, { ...HOST, inverterType: 'central', inverterKw: 4400, inverters: 22 });
+  assert.equal(c.inverter.count, 0);
+  const rc = evaluate(c);
+  assert.equal(rc.totals.nDevices, Math.ceil(rc.totals.nStrings / 24));
+  // 대수가 스트링 수보다 많아도 깨지지 않는다
+  const t = clone(DEFAULT_PARAMS);
+  applyHostDesign(t, { ...HOST, dcMWp: 1, inverters: 5000 });
+  const rt = evaluate(t);
+  assert.ok(rt.totals.nDevices <= rt.totals.nStrings && rt.totals.nDevices > 0);
+  // 저장했다 불러와도 남는다
+  assert.equal(normalizeParams(JSON.parse(JSON.stringify(p))).inverter.count, 0);
+  p.inverter.count = 312;
+  assert.equal(normalizeParams(JSON.parse(JSON.stringify(p))).inverter.count, 312);
+  assert.equal(normalizeParams({}).inverter.count, 0);
+});
+
+test('33kV 내부망: 설비 할증률을 함께 내보낸다(22.9kV 면 0)', () => {
+  const p = clone(DEFAULT_PARAMS);
+  applyHostDesign(p, HOST, { seedStations: true });
+  const x = hostExport(evaluate(p));
+  assert.equal(x.mv.equipPct, 0);
+  assert.equal(x.mv.termPct, 0);
+  const h = clone(p);
+  setMvVoltage(h, 33);
+  const xh = hostExport(evaluate(h));
+  assert.equal(xh.mv.equipPct, DEFAULT_PARAMS.econ.equip33Pct);
+  assert.equal(xh.mv.termPct, 20);
+  h.econ.equip33Pct = 22;
+  h.econ.install.mvTerm33 = h.econ.install.mvTerm;
+  const xh2 = hostExport(evaluate(h));
+  assert.equal(xh2.mv.equipPct, 22);
+  assert.equal(xh2.mv.termPct, 0);
 });
 
 test('케이블 목록: 견적기가 단가를 매길 계열과 굵기를 모두 알려 준다', () => {

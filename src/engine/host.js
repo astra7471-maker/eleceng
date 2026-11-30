@@ -5,6 +5,7 @@
 
 import { CABLE_CATEGORIES, CABLE_FAMILIES, familyOf, mvClassOf, mvName } from './cables.js';
 import { clone } from './defaults.js';
+import { tableDims } from './layout.js';
 
 /** 견적기가 정하는 값이라, 내장 화면에서는 고치지 못하게 잠그는 설계 변수 */
 export const HOST_DESIGN_PATHS = [
@@ -20,6 +21,9 @@ export const HOST_DESIGN_PATHS = [
   'inverter.combinerStrings',
 ];
 
+/** 견적기가 지면피복률(GCR)을 줄 때 그 값에서 정해지는 변수 */
+export const HOST_GCR_PATHS = ['layout.rowPitch'];
+
 /** 견적기 단가표를 쓸 때 함께 견적기 값을 따르는 변수(금속 단가) */
 export const HOST_PRICE_PATHS = ['econ.cuPrice', 'econ.alPrice'];
 
@@ -28,17 +32,35 @@ const pos = (v) => {
   return Number.isFinite(n) && n > 0 ? n : null;
 };
 
+/** 견적기가 준 지면피복률이 쓸 수 있는 값인지 */
+export function hostGcr(hd) {
+  const g = hd ? Number(hd.gcr) : NaN;
+  return Number.isFinite(g) && g >= 0.05 && g <= 0.95 ? g : null;
+}
+
+/**
+ * 지면피복률(모듈 면적 ÷ 어레이가 차지하는 땅)에 맞는 행 간격.
+ * 견적기는 부지면적을 '모듈 면적 ÷ GCR'로 잡으므로, 같은 땅에 깔리도록 행 간격 = 경사 방향 모듈 길이 ÷ GCR 로 둔다.
+ */
+export function pitchForGcr(p, gcr) {
+  const slant = tableDims(p).slant;
+  if (!(slant > 0) || !(gcr > 0)) return null;
+  return Math.min(40, Math.max(2, Math.round((slant / gcr) * 100) / 100));
+}
+
 /**
  * 견적기의 설계 조건을 시나리오에 반영한다(시나리오를 직접 고친다).
  * @param p 시나리오 파라미터
  * @param hd {{ dcMWp, moduleW, moduleL, moduleWd, modulesPerString, modulesPerTable,
- *              inverterType:'string'|'central', inverterKw, dcAcRatio, combinerStrings, stationMva }}
+ *              inverterType:'string'|'central', inverterKw, dcAcRatio, combinerStrings, stationMva,
+ *              gcr, inverters }}
+ *   gcr: 지면피복률(주면 행 간격이 여기서 정해진다) · inverters: 스트링 인버터 대수(주면 그 대수로 묶는다)
  * @param opts {{ seedStations?: boolean }} 수배전반 수를 견적기의 스테이션 용량에서 새로 잡을지(처음 만들 때만)
  * @returns 배치에 영향을 주는 값이 바뀌었는지
  */
 export function applyHostDesign(p, hd, opts = {}) {
   if (!hd || typeof hd !== 'object') return false;
-  const snap = () => JSON.stringify([p.layout.dcMWp, p.module, p.table, p.inverter]);
+  const snap = () => JSON.stringify([p.layout.dcMWp, p.layout.rowPitch, p.module, p.table, p.inverter]);
   const before = snap();
 
   const dc = pos(hd.dcMWp);
@@ -79,6 +101,17 @@ export function applyHostDesign(p, hd, opts = {}) {
   const perCombiner = pos(hd.combinerStrings);
   if (perCombiner) p.inverter.combinerStrings = Math.round(perCombiner);
   if (p.inverter.type === 'central' && p.inverter.placement === 'station') p.inverter.placement = 'roadside';
+  // 스트링 인버터 대수: 견적기가 정한 대수 그대로(센트럴이면 접속반 수는 스트링 수에서 정해지므로 쓰지 않는다)
+  if (hd.inverters !== undefined) {
+    const n = Number(hd.inverters);
+    p.inverter.count = p.inverter.type === 'string' && Number.isFinite(n) && n >= 1 ? Math.round(n) : 0;
+  }
+  // 행 간격: 견적기의 지면피복률에서(모듈 치수가 정해진 뒤에 계산한다)
+  const gcr = hostGcr(hd);
+  if (gcr) {
+    const pitch = pitchForGcr(p, gcr);
+    if (pitch) p.layout.rowPitch = pitch;
+  }
 
   const changed = before !== snap();
   if (changed) p.station.overrides = {};
@@ -163,10 +196,29 @@ export function hostExport(r) {
     };
   });
   const kvaSum = r.stations.reduce((s, S) => s + S.kva, 0);
+  const hv = mvClassOf(p.mv.voltageKv).id === '33';
+  const d = r.dims;
   return {
     v: 1,
     name: p.name,
-    mv: { kv: p.mv.voltageKv, cls: mvClassOf(p.mv.voltageKv).id, name: mvName(p.mv.voltageKv), topology: p.mv.topology, feederMaxMva: p.mv.feederMaxMva },
+    mv: {
+      kv: p.mv.voltageKv,
+      cls: mvClassOf(p.mv.voltageKv).id,
+      name: mvName(p.mv.voltageKv),
+      topology: p.mv.topology,
+      feederMaxMva: p.mv.feederMaxMva,
+      // 33kV 내부망일 때 22.9kV 설비 단가에 얹는 할증(%): 스테이션·배전반, 종단접속. 22.9kV 면 0
+      equipPct: hv ? Number(p.econ.equip33Pct) || 0 : 0,
+      termPct: hv && ins.mvTerm > 0 ? Math.max(0, Math.round((ins.mvTerm33 / ins.mvTerm - 1) * 1000) / 10) : 0,
+    },
+    // 배치가 차지하는 땅. arrayM2 는 어레이(구조물 길이 × 행 간격), areaM2 는 도로·이격을 더한 부지
+    site: {
+      mode: p.site.mode,
+      areaM2: r.site.area,
+      arrayM2: d ? t.nTables * d.tableLen * p.layout.rowPitch : 0,
+      rowPitch: p.layout.rowPitch,
+      gcr: d ? d.gcr : 0,
+    },
     inverter: { type: p.inverter.type, ratedKw: p.inverter.ratedKw, placement: p.inverter.placement },
     capacity: { dcKwp: t.dcKwp, acKw: t.acKw, targetKwp: t.targetKwp, areaHa: t.areaHa },
     counts: {

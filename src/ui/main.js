@@ -1,6 +1,6 @@
 // 화면 조립과 상태 관리
 
-import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_PRICE_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, familyOf, getPath, hostCatalog, hostExport, migrateParams, mvClassOf, mvName, normalizeParams, optimizeDesign, runSweep, sensitivity, setMvVoltage, setPath, summarize } from '../engine/index.js';
+import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PRICE_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, familyOf, getPath, hostCatalog, hostExport, hostGcr, migrateParams, mvClassOf, mvName, normalizeParams, optimizeDesign, runSweep, sensitivity, setMvVoltage, setPath, summarize } from '../engine/index.js';
 import { connectHost, isEmbedded } from './embed.js';
 import { toDxf } from './exporters.js';
 import { parseBoundary } from './geoimport.js';
@@ -134,6 +134,7 @@ function applyHost(seed) {
 function lockedHint(path) {
   if (!EMBED) return '';
   if (host.design && HOST_DESIGN_PATHS.includes(path)) return '견적기의 설계 조건에서 정하는 값입니다';
+  if (host.design && hostGcr(host.design) && HOST_GCR_PATHS.includes(path)) return '견적기의 지면피복률(GCR)에서 정해집니다. 설계 조건 › 상세 설계변수에서 바꾸세요';
   if (host.prices && HOST_PRICE_PATHS.includes(path)) return '견적기의 금속 시세(케이블 단가 기준월)를 따릅니다';
   return '';
 }
@@ -209,7 +210,10 @@ function mount() {
 function renderHostNote() {
   if (!EMBED) return;
   const parts = [];
-  if (host.design) parts.push('설비용량·모듈·인버터는 견적기의 설계 조건을 따릅니다(여기서는 잠겨 있습니다).');
+  if (host.design) {
+    const g = hostGcr(host.design);
+    parts.push(`설비용량·모듈·인버터${g ? `와 행 간격(지면피복률 ${num(g, 2)})` : ''}은 견적기의 설계 조건을 따릅니다(여기서는 잠겨 있습니다).`);
+  }
   if (host.prices && host.prices.items) parts.push(`케이블 단가는 견적기의 단가 공식${host.prices.label ? `(${host.prices.label})` : ''}을 씁니다. 공식에 없는 굵기는 이 화면의 추정식을 씁니다.`);
   else parts.push('케이블 단가는 이 화면의 추정식을 씁니다.');
   el.hostNote.textContent = parts.join(' ');
@@ -1095,6 +1099,23 @@ function start() {
         if ('prices' in msg) host.prices = msg.prices;
         renderHostNote();
         if (applyHost(false)) recompute();
+      },
+      // 지금 보고 있지 않은 안의 물량도 달라고 할 수 있다(견적기가 반영해 둔 안을 다시 계산할 때)
+      eval(msg) {
+        if (!host.started) return;
+        const sc = state.scenarios.find((s) => s.id === msg.id) || (msg.name ? state.scenarios.find((s) => s.params.name === msg.name) : null);
+        let out = null;
+        if (sc) {
+          try {
+            const hit = summaries.get(sc.id);
+            const r = hit && hit.result && hit.key === JSON.stringify(sc.params) ? hit.result : evaluate(sc.params, {});
+            out = hostExport(r);
+          } catch {
+            out = null;
+          }
+        }
+        // ref 는 물은 쪽이 붙인 표시를 그대로 돌려준다(어느 설계 조건 때 물은 것인지 가리는 데 쓴다)
+        host.link.post('evaluated', { id: sc ? sc.id : '', ask: String(msg.id || ''), ref: msg.ref === undefined ? null : msg.ref, export: out });
       },
     });
     host.link.post('ready', { catalog: hostCatalog() });
