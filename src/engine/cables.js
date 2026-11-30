@@ -295,15 +295,47 @@ export function metalKgPerM(fam, s) {
   return { cu: s * CU_DENSITY * 1e-3 + neutralCu, al: 0 };
 }
 
+/** 사용자가 그 굵기의 단가를 직접 넣었는지 */
+export function hasPriceOverride(overrides, key) {
+  return !!overrides && overrides[key] !== '' && overrides[key] !== null && overrides[key] !== undefined && Number.isFinite(Number(overrides[key]));
+}
+
 /**
- * 단심 케이블 1 m 단가 (원). 금속 시세에 가공비·절연 재료비를 얹은 추정식이고,
- * 사용자가 굵기별 단가를 직접 넣으면 그 값을 쓴다.
+ * 바깥 프로그램(견적기)이 넘겨준 단가표에서 한 굵기의 단가를 읽는다.
+ *   book = { cu0, al0, items: { '계열|굵기': { p, cu, al } } }
+ *   p 는 금속 단가가 cu0·al0 (원/kg) 일 때의 단심 1 m 단가이고, cu·al 은 그 가운데 동·알루미늄 값에 비례하는 부분이다.
+ * 돌려주는 값으로 단가 = fixed + kCu × 동 단가 + kAl × 알루미늄 단가 가 되어, 금속 단가 가정을 바꾸면 그 부분만 따라 움직인다.
+ * 단가표에 없는 굵기면 null.
  */
-export function unitPrice(fam, s, econ, overrides) {
-  const key = `${fam.id}|${s}`;
-  if (overrides && Number.isFinite(Number(overrides[key])) && overrides[key] !== '' && overrides[key] !== null) {
-    return Number(overrides[key]);
+export function priceBookEntry(book, key) {
+  if (!book || !book.items || typeof book.items !== 'object') return null;
+  const e = book.items[key];
+  const p = e ? Number(e.p) : NaN;
+  if (!(p > 0)) return null;
+  const cu0 = Number(book.cu0);
+  const al0 = Number(book.al0);
+  let cu = cu0 > 0 ? Math.max(0, Number(e.cu) || 0) : 0;
+  let al = al0 > 0 ? Math.max(0, Number(e.al) || 0) : 0;
+  if (cu + al > p) {
+    // 금속분이 단가보다 크게 적혀 있으면 비율만 살린다
+    const k = p / (cu + al);
+    cu *= k;
+    al *= k;
   }
+  return { p, kCu: cu0 > 0 ? cu / cu0 : 0, kAl: al0 > 0 ? al / al0 : 0, fixed: p - cu - al };
+}
+
+/**
+ * 단심 케이블 1 m 단가 (원). 쓰는 순서는
+ *  1) 사용자가 굵기별로 직접 넣은 단가
+ *  2) 바깥 프로그램이 넘겨준 단가표(book)
+ *  3) 금속 시세에 가공비·절연 재료비를 얹은 추정식
+ */
+export function unitPrice(fam, s, econ, overrides, book) {
+  const key = `${fam.id}|${s}`;
+  if (hasPriceOverride(overrides, key)) return Number(overrides[key]);
+  const e = priceBookEntry(book, key);
+  if (e) return Math.round(e.fixed + e.kCu * econ.cuPrice + e.kAl * econ.alPrice);
   const kg = metalKgPerM(fam, s);
   const metal = kg.cu * econ.cuPrice + kg.al * econ.alPrice;
   return Math.round(metal * (1 + fam.price.m) + fam.price.a + fam.price.b * s);

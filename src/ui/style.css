@@ -1883,3 +1883,31 @@ input[type='range'] {
   gap: 6px;
   align-items: center;
 }
+
+/* ── 다른 프로그램(견적기) 안에 들어갔을 때 ── */
+.embed #app {
+  padding-block: 10px 32px;
+}
+.embed .top {
+  display: none; /* 머리말과 저장·불러오기는 바깥 프로그램이 맡는다 */
+}
+.host-note {
+  margin: 0;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm, 6px);
+  background: var(--surface-2, var(--surface));
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.f.locked .f-l,
+.f-with-range .f.locked .f-l {
+  color: var(--ink-3);
+}
+.f.locked input:disabled,
+.f.locked select:disabled,
+.f.locked .seg-b:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}

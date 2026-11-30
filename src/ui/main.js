@@ -1,6 +1,7 @@
 // 화면 조립과 상태 관리
 
-import { DEFAULT_PARAMS, PARAMS_VERSION, SITE_PRESETS, clone, evaluate, familyOf, getPath, migrateParams, mvClassOf, mvName, normalizeParams, optimizeDesign, runSweep, sensitivity, setMvVoltage, setPath, summarize } from '../engine/index.js';
+import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_PRICE_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, familyOf, getPath, hostCatalog, hostExport, migrateParams, mvClassOf, mvName, normalizeParams, optimizeDesign, runSweep, sensitivity, setMvVoltage, setPath, summarize } from '../engine/index.js';
+import { connectHost, isEmbedded } from './embed.js';
 import { toDxf } from './exporters.js';
 import { parseBoundary } from './geoimport.js';
 import { clear, copyText, debounce, eok, h, num, put } from './dom.js';
@@ -11,6 +12,9 @@ import { SECTIONS, SERIES, SWEEP_AXES, SWEEP_SERIES } from './schema.js';
 
 // 빌드 때 정해진다: 단독 HTML 파일이면 true (파일 저장 버튼을 보여 준다)
 const STANDALONE = typeof __STANDALONE__ !== 'undefined' && __STANDALONE__;
+// 견적기 화면 안에 들어가 있으면 저장과 공통 설계 조건을 바깥 프로그램이 맡는다 (embed.js)
+const EMBED = isEmbedded();
+const host = { link: null, design: null, prices: null, started: false };
 const STORE_KEY = 'pv-cable-planner:v2';
 const OLD_STORE_KEY = 'pv-cable-planner:v1';
 const TABS = [
@@ -29,10 +33,10 @@ const uid = () => `s${Date.now().toString(36)}${(uidSeq++).toString(36)}`;
 const SEED_REV = 2; // 예시 묶음의 판. 2: 33kV 내부망 예시 추가
 const SEED_33 = '예시 D · 33kV 내부망';
 
-function seedScenarios() {
+function seedScenarios(prefix = '예시') {
   const mk = (name, patch, kv) => {
     const p = clone(DEFAULT_PARAMS);
-    p.name = name;
+    p.name = name.replace(/^예시/, prefix);
     for (const [k, v] of Object.entries(patch)) setPath(p, k, v);
     if (kv) setMvVoltage(p, kv);
     return { id: uid(), params: p };
@@ -67,48 +71,74 @@ let summaryTimer = 0;
 const miniMaps = [];
 
 // ── 저장 ──────────────────────────────────────────────────────────
-function load() {
-  try {
-    const cur = localStorage.getItem(STORE_KEY);
-    const raw = cur || localStorage.getItem(OLD_STORE_KEY);
-    if (raw) {
-      const d = JSON.parse(raw);
-      if (Array.isArray(d.scenarios) && d.scenarios.length) {
-        // 손대지 않은 예시는 새 기본값으로 올리고, 고친 시나리오는 저장했을 때의 계산 기준을 유지한다
-        const seedText = new Map(seedScenarios().map((sc) => [sc.params.name, JSON.stringify(sc.params)]));
-        state.scenarios = d.scenarios
-          .filter((s) => s && s.params)
-          .map((s) => {
-            const asNew = normalizeParams({ ...s.params, v: PARAMS_VERSION });
-            const untouched = cur && seedText.get(asNew.name) === JSON.stringify(asNew);
-            return { id: String(s.id || uid()), params: untouched ? asNew : stripNormalized(s.params) };
-          });
-        if (!cur) {
-          // 이전 버전에서 저장한 시나리오: 그때의 계산 기준(전체 저감계수, 트렌치 1열)을 유지한 채 가져오고,
-          // 새 기준으로 계산하는 예시를 앞에 둔다.
-          for (const sc of state.scenarios) if (!/\(이전 기준\)$/.test(sc.params.name)) sc.params.name = `${sc.params.name} (이전 기준)`.slice(0, 60);
-          state.scenarios = seedScenarios().concat(state.scenarios);
-          d.activeId = state.scenarios[0].id;
-        } else if ((Number(d.seedRev) || 1) < SEED_REV && !state.scenarios.some((sc) => mvClassOf(sc.params.mv.voltageKv).id === '33')) {
-          // 33kV 내부망이 생기기 전에 저장한 목록이면, 비교해 볼 33kV 예시를 한 번만 덧붙인다
-          const extra = seedScenarios().find((sc) => sc.params.name === SEED_33);
-          if (extra) state.scenarios.push(extra);
-        }
-        state.activeId = d.activeId;
-        if (TABS.some((t) => t[0] === d.tab)) state.tab = d.tab;
-        Object.assign(state.layers, d.layers || {});
-        Object.assign(state.open, d.open || {});
-        if (d.sweep) Object.assign(state.sweep, d.sweep, { values: { ...(d.sweep.values || {}) } });
-        if (d.compareView) state.compareView = d.compareView;
-        if (d.opt) Object.assign(state.opt, d.opt, { sel: { ...state.opt.sel, ...(d.opt.sel || {}) } });
-      }
+/** 저장해 둔 화면 상태를 되살린다. cur: 지금 형식으로 저장한 것인지(예전 저장본이면 false) */
+function restore(d, cur) {
+  if (d && Array.isArray(d.scenarios) && d.scenarios.length) {
+    // 손대지 않은 예시는 새 기본값으로 올리고, 고친 시나리오는 저장했을 때의 계산 기준을 유지한다
+    const seedText = new Map(seedScenarios().map((sc) => [sc.params.name, JSON.stringify(sc.params)]));
+    state.scenarios = d.scenarios
+      .filter((s) => s && s.params)
+      .map((s) => {
+        const asNew = normalizeParams({ ...s.params, v: PARAMS_VERSION });
+        const untouched = cur && seedText.get(asNew.name) === JSON.stringify(asNew);
+        return { id: String(s.id || uid()), params: untouched ? asNew : stripNormalized(s.params) };
+      });
+    if (!cur) {
+      // 이전 버전에서 저장한 시나리오: 그때의 계산 기준(전체 저감계수, 트렌치 1열)을 유지한 채 가져오고,
+      // 새 기준으로 계산하는 예시를 앞에 둔다.
+      for (const sc of state.scenarios) if (!/\(이전 기준\)$/.test(sc.params.name)) sc.params.name = `${sc.params.name} (이전 기준)`.slice(0, 60);
+      state.scenarios = seedScenarios().concat(state.scenarios);
+      d.activeId = state.scenarios[0].id;
+    } else if ((Number(d.seedRev) || 1) < SEED_REV && !state.scenarios.some((sc) => mvClassOf(sc.params.mv.voltageKv).id === '33')) {
+      // 33kV 내부망이 생기기 전에 저장한 목록이면, 비교해 볼 33kV 예시를 한 번만 덧붙인다
+      const extra = seedScenarios().find((sc) => sc.params.name === SEED_33);
+      if (extra) state.scenarios.push(extra);
     }
-  } catch {
-    /* 저장소를 못 쓰는 환경이면 예시로 시작한다 */
+    state.activeId = d.activeId;
+    if (TABS.some((t) => t[0] === d.tab)) state.tab = d.tab;
+    Object.assign(state.layers, d.layers || {});
+    Object.assign(state.open, d.open || {});
+    if (d.sweep) Object.assign(state.sweep, d.sweep, { values: { ...(d.sweep.values || {}) } });
+    if (d.compareView) state.compareView = d.compareView;
+    if (d.opt) Object.assign(state.opt, d.opt, { sel: { ...state.opt.sel, ...(d.opt.sel || {}) } });
   }
-  if (!state.scenarios.length) state.scenarios = seedScenarios();
+}
+
+function load() {
+  // 내장 모드에서는 이 브라우저 저장소를 쓰지 않는다(견적 프로젝트마다 배선 계획이 따로여야 하므로)
+  if (!EMBED) {
+    try {
+      const cur = localStorage.getItem(STORE_KEY);
+      const raw = cur || localStorage.getItem(OLD_STORE_KEY);
+      if (raw) restore(JSON.parse(raw), !!cur);
+    } catch {
+      /* 저장소를 못 쓰는 환경이면 예시로 시작한다 */
+    }
+  }
+  if (!state.scenarios.length) state.scenarios = seedScenarios(EMBED ? '배선안' : '예시');
   if (!state.scenarios.some((s) => s.id === state.activeId)) state.activeId = state.scenarios[0].id;
 }
+
+/** 바깥 프로그램이 준 설계 조건과 단가표를 모든 시나리오에 반영한다. 바뀐 것이 있으면 true */
+function applyHost(seed) {
+  let changed = false;
+  for (const sc of state.scenarios) {
+    if (host.design && applyHostDesign(sc.params, host.design, { seedStations: seed })) changed = true;
+    if (host.prices !== undefined && applyHostPrices(sc.params, host.prices)) changed = true;
+  }
+  if (changed) summaries.clear();
+  return changed || seed;
+}
+
+/** 내장 모드에서 잠그는 입력: 견적기가 정하는 값 */
+function lockedHint(path) {
+  if (!EMBED) return '';
+  if (host.design && HOST_DESIGN_PATHS.includes(path)) return '견적기의 설계 조건에서 정하는 값입니다';
+  if (host.prices && HOST_PRICE_PATHS.includes(path)) return '견적기의 금속 시세(케이블 단가 기준월)를 따릅니다';
+  return '';
+}
+
+const snapshot = () => ({ seedRev: SEED_REV, scenarios: state.scenarios, activeId: state.activeId, tab: state.tab, layers: state.layers, open: state.open, sweep: state.sweep, compareView: state.compareView, opt: state.opt });
 
 function stripNormalized(params) {
   const p = normalizeParams(migrateParams(params));
@@ -117,12 +147,22 @@ function stripNormalized(params) {
 }
 
 const persist = debounce(() => {
+  if (EMBED) {
+    if (host.link && host.started) host.link.post('state', { state: clone(snapshot()) });
+    return;
+  }
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify({ seedRev: SEED_REV, scenarios: state.scenarios, activeId: state.activeId, tab: state.tab, layers: state.layers, open: state.open, sweep: state.sweep, compareView: state.compareView, opt: state.opt }));
+    localStorage.setItem(STORE_KEY, JSON.stringify(snapshot()));
   } catch {
     /* 무시 */
   }
 }, 400);
+
+// 지금 보고 있는 안의 물량 요약을 바깥 프로그램에 알린다(견적 항목으로 옮길 때 쓴다)
+const reportResult = debounce(() => {
+  if (!EMBED || !host.link || !result) return;
+  host.link.post('result', { id: state.activeId, export: hostExport(result) });
+}, 120);
 
 const active = () => state.scenarios.find((s) => s.id === state.activeId) || state.scenarios[0];
 
@@ -141,6 +181,7 @@ const el = {
   panel: h('section', { class: 'panel', id: 'panel' }),
   data: h('div', { class: 'data-body' }),
   fatal: h('div', { class: 'fatal', id: 'fatal', hidden: true, role: 'alert' }),
+  hostNote: h('p', { class: 'host-note', id: 'host-note', hidden: true }),
 };
 
 function mount() {
@@ -153,6 +194,7 @@ function mount() {
       h('details', { class: 'data', id: 'data-menu' }, h('summary', { text: '저장 · 불러오기' }), el.data),
     ),
     h('div', { class: 'scn-bar' }, el.scn),
+    el.hostNote,
     el.fatal,
     h(
       'div',
@@ -161,6 +203,17 @@ function mount() {
       h('main', { class: 'stage' }, h('section', { class: 'mapcard', 'aria-label': '배선도' }, el.tools, el.mapBox, el.inspect, el.title, el.mapExport), el.kpis, el.warnings, el.tabs, el.panel),
     ),
   );
+}
+
+// ── 내장 모드 안내 ────────────────────────────────────────────────
+function renderHostNote() {
+  if (!EMBED) return;
+  const parts = [];
+  if (host.design) parts.push('설비용량·모듈·인버터는 견적기의 설계 조건을 따릅니다(여기서는 잠겨 있습니다).');
+  if (host.prices && host.prices.items) parts.push(`케이블 단가는 견적기의 단가 공식${host.prices.label ? `(${host.prices.label})` : ''}을 씁니다. 공식에 없는 굵기는 이 화면의 추정식을 씁니다.`);
+  else parts.push('케이블 단가는 이 화면의 추정식을 씁니다.');
+  el.hostNote.textContent = parts.join(' ');
+  el.hostNote.hidden = false;
 }
 
 // ── 시나리오 탭 ───────────────────────────────────────────────────
@@ -305,6 +358,7 @@ function recompute() {
   renderWarnings(el.warnings, result);
   renderTab();
   persist();
+  reportResult();
 }
 
 // ── 배선도 도구막대 · 표제란 ──────────────────────────────────────
@@ -1028,7 +1082,56 @@ function renderData() {
 
 // ── 시작 ──────────────────────────────────────────────────────────
 function start() {
+  if (EMBED) {
+    document.documentElement.classList.add('embed');
+    host.link = connectHost({
+      init(msg) {
+        if (!host.started) hostInit(msg);
+      },
+      design(msg) {
+        if (!host.started) return;
+        hostTheme(msg);
+        if (msg.design) host.design = msg.design;
+        if ('prices' in msg) host.prices = msg.prices;
+        renderHostNote();
+        if (applyHost(false)) recompute();
+      },
+    });
+    host.link.post('ready', { catalog: hostCatalog() });
+    // 바깥 프로그램이 답하지 않으면(이 파일만 따로 열어 본 경우) 기본 배선안으로 시작한다
+    setTimeout(() => {
+      if (!host.started) hostInit({});
+    }, 3000);
+    return;
+  }
   load();
+  boot();
+}
+
+/** 바깥 프로그램이 밝은·어두운 바탕을 정해 주면 따른다(안 주면 운영체제 설정을 따른다) */
+function hostTheme(msg) {
+  if (msg && (msg.theme === 'light' || msg.theme === 'dark')) document.documentElement.dataset.theme = msg.theme;
+}
+
+/** 내장 모드: 바깥 프로그램이 준 저장 상태·설계 조건·단가표로 시작한다 */
+function hostInit(msg) {
+  host.started = true;
+  hostTheme(msg);
+  host.design = msg.design || null;
+  host.prices = 'prices' in msg ? msg.prices : undefined;
+  try {
+    if (msg.state) restore(msg.state, true);
+  } catch {
+    state.scenarios = [];
+  }
+  const fresh = !state.scenarios.length;
+  load();
+  applyHost(fresh);
+  boot();
+  renderHostNote();
+}
+
+function boot() {
   mount();
   try {
     const hash = (location.hash || '').replace('#', '');
@@ -1059,6 +1162,7 @@ function start() {
     result: () => result,
     set: setParam,
     custom: { siteShape: siteShapeControl, siteHoles: siteHolesControl, stationOverrides: stationOverridesControl, mvVoltageNote: mvVoltageControl },
+    locked: lockedHint,
     isOpen: (id) => !!state.open[id],
     setOpen: (id, open) => {
       state.open[id] = open;
@@ -1104,6 +1208,7 @@ window.__pvOpt = () => ui.optResult;
 window.__pvDxf = (full) => toDxf(result, full);
 window.__pv = {
   state,
+  host,
   get map() {
     return map;
   },

@@ -8,7 +8,9 @@
     "test": "node --test test/*.test.js",
     "build": "node scripts/build.mjs",
     "dev": "node scripts/build.mjs --watch",
-    "cli": "node scripts/cli.mjs"
+    "cli": "node scripts/cli.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "smoke:embed": "node scripts/embed-smoke.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

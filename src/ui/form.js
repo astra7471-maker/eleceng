@@ -8,7 +8,8 @@ const idOf = (path) => `f-${path.replace(/[.|]/g, '-')}`;
 /**
  * @param root 패널을 넣을 요소
  * @param sections 스키마
- * @param ctx {{ params:()=>object, result:()=>object, set:(path:string, value:any)=>void, custom:Record<string,(ctx)=>{el:HTMLElement, sync:()=>void}>, isOpen:(id:string)=>boolean, setOpen:(id:string, open:boolean)=>void }}
+ * @param ctx {{ params:()=>object, result:()=>object, set:(path:string, value:any)=>void, custom:Record<string,(ctx)=>{el:HTMLElement, sync:()=>void}>, isOpen:(id:string)=>boolean, setOpen:(id:string, open:boolean)=>void, locked?:(path:string)=>string }}
+ *   locked 는 그 값을 여기서 고칠 수 없을 때 이유를 돌려준다(고칠 수 있으면 빈 문자열)
  */
 export function buildForm(root, sections, ctx) {
   const syncers = [];
@@ -155,10 +156,20 @@ export function buildForm(root, sections, ctx) {
         if (range && document.activeElement !== range) range.value = String(v);
       };
     }
+    let lockMsg = null;
     syncers.push(() => {
       setLabel();
       if (f.show) wrap.hidden = !f.show(ctx.params());
       sync();
+      // 바깥에서 정하는 값이면 입력을 잠그고 이유를 보여 준다
+      const msg = ctx.locked ? ctx.locked(f.path) || '' : '';
+      if (msg !== lockMsg || msg) {
+        lockMsg = msg;
+        wrap.classList.toggle('locked', !!msg);
+        for (const c of wrap.querySelectorAll('input, select, button')) c.disabled = !!msg;
+        if (msg) wrap.title = msg;
+        else wrap.removeAttribute('title');
+      }
     });
     return wrap;
   }

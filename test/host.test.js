@@ -1,0 +1,186 @@
+// 견적기 안에 내장될 때 쓰는 연결 함수(설계 조건 받기, 단가표 받기, 물량 내보내기) 점검
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { CABLE_CATEGORIES, CABLE_FAMILIES, priceBookEntry, unitPrice } from '../src/engine/cables.js';
+import { DEFAULT_PARAMS, clone, normalizeParams, setMvVoltage } from '../src/engine/defaults.js';
+import { evaluate, summarize } from '../src/engine/evaluate.js';
+import { recost } from '../src/engine/optimize.js';
+import { HOST_DESIGN_PATHS, applyHostDesign, applyHostPrices, hostCatalog, hostExport } from '../src/engine/host.js';
+
+// 견적기 기본 설계 조건(100 MW, 640 Wp, 스트링 인버터 300 kW, 스테이션 6.6 MVA)
+const HOST = { dcMWp: 100, moduleW: 640, moduleL: 2.382, moduleWd: 1.134, modulesPerString: 26, modulesPerTable: 52, inverterType: 'string', inverterKw: 300, dcAcRatio: 1, combinerStrings: 24, stationMva: 6.6 };
+
+test('견적기 설계 조건: 용량·모듈·인버터가 시나리오로 옮겨진다', () => {
+  const p = clone(DEFAULT_PARAMS);
+  p.station.overrides = { 0: [10, 10] };
+  const imp0 = p.module.imp;
+  const ratio0 = p.inverter.maxKva / p.inverter.ratedKw;
+  assert.equal(applyHostDesign(p, HOST, { seedStations: true }), true);
+  assert.equal(p.layout.dcMWp, 100);
+  assert.equal(p.module.watt, 640);
+  assert.equal(p.module.length, 2.382);
+  assert.equal(p.table.modulesPerString, 26);
+  assert.equal(p.table.stringsPerTable, 2);
+  assert.equal(p.inverter.ratedKw, 300);
+  assert.equal(p.inverter.dcAcRatio, 1);
+  // 최대 출력은 정격과의 비율을, 전류는 모듈 출력과의 비율을 유지한다
+  assert.ok(Math.abs(p.inverter.maxKva / 300 - ratio0) < 0.01);
+  assert.ok(Math.abs(p.module.imp / imp0 - 640 / DEFAULT_PARAMS.module.watt) < 0.002);
+  // 수배전반 수는 견적기 식(교류 용량 ÷ 스테이션 용량, 올림)과 같게 시작한다
+  assert.equal(p.station.count, Math.ceil(100000 / 6600));
+  // 배치가 달라지므로 손으로 옮긴 수배전반 위치는 지운다
+  assert.deepEqual(p.station.overrides, {});
+
+  // 같은 값을 다시 주면 바뀐 것이 없고, 수배전반 수도 건드리지 않는다
+  p.station.count = 20;
+  p.station.overrides = { 1: [5, 5] };
+  assert.equal(applyHostDesign(p, HOST), false);
+  assert.equal(p.station.count, 20);
+  assert.deepEqual(p.station.overrides, { 1: [5, 5] });
+
+  // 값이 이상하면 그 항목은 건너뛴다
+  const q = clone(p);
+  applyHostDesign(q, { dcMWp: -1, moduleW: 'x', inverterType: 'micro', modulesPerTable: 50 });
+  assert.deepEqual(q, p);
+
+  // 센트럴로 바뀌면 인버터를 수배전반 옆에 모으는 배치는 쓸 수 없다
+  const c = clone(DEFAULT_PARAMS);
+  c.inverter.placement = 'station';
+  applyHostDesign(c, { ...HOST, inverterType: 'central', inverterKw: 4400 });
+  assert.equal(c.inverter.type, 'central');
+  assert.equal(c.inverter.placement, 'roadside');
+
+  // 계산이 끝까지 돌고, 용량이 견적기 값과 맞는다
+  const s = summarize(evaluate(p));
+  assert.ok(Math.abs(s.dcMWp - 100) < 0.5, `DC ${s.dcMWp}`);
+  assert.ok(Math.abs(s.acMW - 100) < 1.5, `AC ${s.acMW}`);
+  for (const path of HOST_DESIGN_PATHS) assert.ok(path.split('.').reduce((o, k) => o[k], normalizeParams(p)) !== undefined, path);
+});
+
+test('견적기 단가표: 그 단가로 계산하고, 금속 단가를 바꾸면 금속분만 움직인다', () => {
+  const fam = CABLE_FAMILIES['lv-al'];
+  const book = { cu0: 18000, al0: 4000, label: '2026-10 시세', items: { 'lv-al|240': { p: 9000, cu: 0, al: 2600 }, 'mv-al|240': { p: 30000, cu: 9000, al: 2600 } } };
+  const econ = DEFAULT_PARAMS.econ;
+  assert.equal(unitPrice(fam, 240, { ...econ, cuPrice: 18000, alPrice: 4000 }, {}, book), 9000);
+  // 알루미늄 값이 두 배면 금속분(2,600원)만 두 배가 된다
+  assert.equal(unitPrice(fam, 240, { ...econ, cuPrice: 18000, alPrice: 8000 }, {}, book), 9000 + 2600);
+  // 동심중성선이 든 내부망 알루미늄 케이블은 동 값에도 움직인다
+  assert.equal(unitPrice(CABLE_FAMILIES['mv-al'], 240, { ...econ, cuPrice: 36000, alPrice: 4000 }, {}, book), 30000 + 9000);
+  // 사용자가 직접 넣은 단가가 먼저다
+  assert.equal(unitPrice(fam, 240, econ, { 'lv-al|240': 7777 }, book), 7777);
+  // 단가표에 없는 굵기는 추정식 그대로
+  assert.equal(unitPrice(fam, 300, econ, {}, book), unitPrice(fam, 300, econ, {}));
+  assert.equal(priceBookEntry(book, 'lv-al|300'), null);
+  // 금속분이 단가보다 크게 적혀 있어도 음수 고정분이 생기지 않는다
+  const odd = priceBookEntry({ cu0: 100, al0: 100, items: { k: { p: 100, cu: 150, al: 50 } } }, 'k');
+  assert.ok(Math.abs(odd.fixed) < 1e-9 && Math.abs(odd.kCu * 100 + odd.kAl * 100 - 100) < 1e-9);
+
+  // 시나리오에 싣기: 금속 단가 가정이 단가표 기준값으로 맞춰진다
+  const p = clone(DEFAULT_PARAMS);
+  assert.equal(applyHostPrices(p, book), true);
+  assert.equal(p.econ.cuPrice, 18000);
+  assert.equal(p.econ.alPrice, 4000);
+  assert.equal(applyHostPrices(p, book), false);
+  // 정규화해도 단가표가 남는다(잘못된 모양이면 버린다)
+  assert.deepEqual(normalizeParams(p).cables.priceBook.items, book.items);
+  assert.equal(normalizeParams({ ...p, cables: { ...p.cables, priceBook: { items: 3 } } }).cables.priceBook, null);
+  // 단가표를 떼면 추정식으로 돌아간다
+  const q = clone(p);
+  assert.equal(applyHostPrices(q, null), true);
+  assert.equal(q.cables.priceBook, null);
+});
+
+test('견적기 단가표: 모든 굵기에 단가를 주면 케이블비가 그 단가 × 길이와 같고, 단가 재계산과도 맞는다', () => {
+  // 모든 계열·굵기에 추정식의 1.3배 단가를 준 단가표(금속분은 추정식의 금속분 그대로)
+  const base = normalizeParams(DEFAULT_PARAMS);
+  const items = {};
+  for (const f of hostCatalog()) {
+    const fam = CABLE_FAMILIES[f.id];
+    for (const s of f.sizes) {
+      const kgCu = fam.material === 'Cu' ? (s * 8.9) / 1000 : 0;
+      const kgAl = fam.material === 'Al' ? (s * 2.7) / 1000 : 0;
+      items[`${f.id}|${s}`] = { p: Math.round(unitPrice(fam, s, base.econ, {}) * 1.3), cu: kgCu * base.econ.cuPrice, al: kgAl * base.econ.alPrice };
+    }
+  }
+  const p = clone(DEFAULT_PARAMS);
+  applyHostPrices(p, { cu0: base.econ.cuPrice, al0: base.econ.alPrice, label: '시험', items });
+  const r = evaluate(p);
+  for (const b of r.boq) {
+    assert.equal(b.unitPrice, items[`${b.family}|${b.size}`].p, `${b.family} ${b.size}`);
+    assert.ok(Math.abs(b.cost - b.cableLen * b.unitPrice) < 1);
+  }
+  const r0 = evaluate(DEFAULT_PARAMS);
+  assert.ok(r.cost.cable > r0.cost.cable * 1.1, '단가가 비싸졌으니 케이블비가 늘어야 한다');
+
+  // 금속 단가만 바꿔 다시 계산한 값이, 저장해 둔 계수로 재계산한 값과 맞는다(굵기 선정이 바뀌지 않는 '최소 굵기' 방식)
+  const econ2 = { ...r.params.econ, cuPrice: r.params.econ.cuPrice * 1.5, alPrice: r.params.econ.alPrice * 0.8 };
+  const p2 = clone(p);
+  p2.econ.cuPrice = econ2.cuPrice;
+  p2.econ.alPrice = econ2.alPrice;
+  const r2 = evaluate(p2);
+  const again = recost(r.cost.model, econ2);
+  assert.ok(Math.abs(again.cable - r2.cost.cable) / r2.cost.cable < 0.002, `${again.cable} vs ${r2.cost.cable}`);
+});
+
+test('물량 내보내기: 견적 항목으로 옮길 길이·개수가 계산 결과와 맞는다', () => {
+  const p = clone(DEFAULT_PARAMS);
+  applyHostDesign(p, HOST, { seedStations: true });
+  const r = evaluate(p);
+  const s = summarize(r);
+  const x = hostExport(r);
+  assert.equal(x.v, 1);
+  assert.equal(x.counts.stations, s.nStations);
+  assert.equal(x.counts.feeders, s.nFeeders);
+  assert.equal(x.counts.inverters, s.nDevices);
+  assert.equal(x.counts.combiners, 0);
+  assert.equal(x.counts.strings, r.totals.nStrings);
+  assert.ok(Math.abs(x.trench.totalM - s.kmTrench * 1000) < 1e-6);
+  assert.ok(Math.abs(x.station.kvaSum - r.stations.reduce((a, S) => a + S.kva, 0)) < 1e-6);
+  assert.equal(x.mv.kv, 22.9);
+  assert.equal(x.mv.cls, '22.9');
+  // 케이블: 단심 길이 합이 전체 연장과 같고, 조 길이 × 도체 수 = 단심 길이
+  const sum = x.cables.reduce((a, c) => a + c.conductorM, 0);
+  assert.ok(Math.abs(sum - r.totals.cableLen) < 1e-6);
+  for (const c of x.cables) {
+    assert.equal(c.conductors, CABLE_CATEGORIES[c.cat].conductors);
+    assert.ok(Math.abs(c.setM * c.conductors - c.conductorM) < 1e-6);
+    assert.equal(c.ends, c.circuits * c.conductors * c.parallel * 2);
+    assert.equal(c.cls, { dcString: 'dclv', dcMain: 'dclv', lv: 'aclv', mv: 'acmv' }[c.cat]);
+    assert.ok(c.setM >= c.routeM * c.parallel - 1e-6, '조 길이는 경로 길이(병렬 포함)보다 짧을 수 없다');
+    assert.equal(c.installPerM, { dcString: 400, dcMain: 3000, lv: 3000, mv: 6000 }[c.cat]);
+  }
+  const by = (cls) => x.cables.filter((c) => c.cls === cls).reduce((a, c) => a + c.conductorM, 0) / 1000;
+  assert.ok(Math.abs(by('dclv') - (s.kmDcString + s.kmDcMain)) < 1e-6);
+  assert.ok(Math.abs(by('aclv') - s.kmLv) < 1e-6);
+  assert.ok(Math.abs(by('acmv') - s.kmMv) < 1e-6);
+  assert.equal(x.priced.by, 'model');
+  // JSON 으로 그대로 보낼 수 있어야 한다
+  assert.deepEqual(JSON.parse(JSON.stringify(x)), x);
+
+  // 센트럴: 현장 기기는 접속반, 집전은 DC 간선
+  const c = clone(p);
+  applyHostDesign(c, { ...HOST, inverterType: 'central', inverterKw: 4400 });
+  const xc = hostExport(evaluate(c));
+  assert.equal(xc.counts.inverters, null);
+  assert.ok(xc.counts.combiners > 0);
+  assert.ok(xc.cables.some((k) => k.cat === 'dcMain'));
+  assert.ok(!xc.cables.some((k) => k.cat === 'lv'));
+
+  // 33kV 내부망이면 전압 등급이 따라간다
+  const h = clone(p);
+  setMvVoltage(h, 33);
+  const xh = hostExport(evaluate(h));
+  assert.equal(xh.mv.cls, '33');
+  assert.ok(xh.cables.filter((k) => k.cat === 'mv').every((k) => /^mv33-/.test(k.family)));
+});
+
+test('케이블 목록: 견적기가 단가를 매길 계열과 굵기를 모두 알려 준다', () => {
+  const cat = hostCatalog();
+  assert.deepEqual(cat.map((f) => f.id).sort(), Object.keys(CABLE_FAMILIES).sort());
+  for (const f of cat) {
+    assert.ok(f.sizes.length >= 2 && f.sizes.every((s) => s > 0), f.id);
+    assert.ok(f.material === 'Cu' || f.material === 'Al');
+  }
+  assert.equal(cat.find((f) => f.id === 'mv33-al').kvClass, '33');
+});

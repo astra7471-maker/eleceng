@@ -49,11 +49,12 @@ npm install          # esbuild, playwright-core (개발용)
 npm test             # 계산 엔진 테스트
 npm run build        # dist/pv-cable-planner.html, dist/artifact.html 생성
 node scripts/smoke.mjs            # 빌드된 화면을 헤드리스 크롬으로 열어 조작 점검
+node scripts/embed-smoke.mjs      # 다른 프로그램 안에 넣었을 때(내장 모드)의 동작 점검
 node scripts/cli.mjs --set station.count=32 --set inverter.placement='"center"'   # 화면 없이 한 안 계산
 node scripts/cli.mjs --kv 33      # 내부망을 33kV 로 (피더 한도·케이블 계열을 함께 맞춤)
 ```
 
-`scripts/smoke.mjs` 는 Playwright 가 받아 둔 크롬(`~/.cache/ms-playwright`)이나 `CHROME_PATH` 환경변수의 크롬을 씁니다.
+두 점검 스크립트는 Playwright 가 받아 둔 크롬(`~/.cache/ms-playwright`)이나 `CHROME_PATH` 환경변수의 크롬을 씁니다.
 
 ### 구조
 
@@ -69,13 +70,36 @@ src/engine/   계산 엔진 (화면과 무관, Node 에서도 그대로 실행)
   evaluate.js   전체 계산: 경로 → 트렌치 점유 → 굵기 → 물량·손실·비용
   sweep.js      변수 스윕
   optimize.js   설계 공간 전수 탐색(순위·파레토·선택지별 영향)과 단가 가정 민감도
+  host.js       다른 프로그램에 내장될 때: 설계 조건·단가표 받기, 물량 요약 내보내기
 src/ui/       화면 (프레임워크 없이 DOM + 캔버스)
   geoimport.js  부지 경계 불러오기 (KML · GeoJSON · 좌표)
   exporters.js  케이블 스케줄 CSV, 배선도 DXF
+  embed.js      내장 모드의 통신(바깥 프로그램과 메시지 주고받기)
 test/         엔진 테스트 (node --test)
 scripts/      빌드, 화면 점검, CLI
 dist/         빌드 결과 (단일 HTML)
 ```
+
+### 다른 프로그램 안에 넣기 (내장 모드)
+
+`dist/pv-cable-planner.html?embed` 를 iframe 으로 띄우면 내장 모드로 동작합니다. PV 원가견적기의 ‘배선 계획’ 탭이 이렇게 씁니다.
+
+- 저장은 바깥 프로그램이 맡습니다. 이 브라우저 저장소는 쓰지 않고, 화면 상태를 바깥으로 보냅니다.
+- 설비용량·모듈·인버터 같은 공통 설계 조건은 바깥 프로그램 값으로 맞추고 입력을 잠급니다.
+- 바깥 프로그램이 케이블 단가표를 주면 그 단가로 계산합니다. 단가표의 금속분은 금속 단가 가정을 따라 움직이므로 민감도 분석이 그대로 됩니다.
+- 지금 보고 있는 안의 물량(구분·굵기별 케이블 길이, 수배전반·피더 수, 트렌치 길이)을 계산할 때마다 바깥으로 보냅니다.
+
+메시지는 모두 `{ pvcp: 1, type, ... }` 모양이고 `window.postMessage` 로 주고받습니다.
+
+| 방향 | type | 내용 |
+|---|---|---|
+| 안 → 밖 | `ready` | 준비됨. `catalog`: 단가를 매겨 줄 케이블 계열·굵기 목록 |
+| 밖 → 안 | `init` | `state`(저장해 둔 화면 상태 또는 null), `design`(설계 조건), `prices`(단가표 또는 null), `theme`(선택) |
+| 밖 → 안 | `design` | 설계 조건이나 단가표가 바뀜 |
+| 안 → 밖 | `state` | 화면 상태가 바뀜(바깥에서 저장) |
+| 안 → 밖 | `result` | `id`, `export`: 지금 보는 안의 물량 요약 (`src/engine/host.js` 의 `hostExport`) |
+
+`design` 은 `{ dcMWp, moduleW, moduleL, moduleWd, modulesPerString, modulesPerTable, inverterType, inverterKw, dcAcRatio, combinerStrings, stationMva }`, `prices` 는 `{ cu0, al0, label, items: { '계열|굵기': { p, cu, al } } }` 입니다(`p` 단심 1 m 단가, `cu`·`al` 그중 금속 값에 비례하는 부분, `cu0`·`al0` 그때의 금속 단가 원/kg). 바깥 프로그램이 3초 안에 `init` 을 보내지 않으면 기본 배선안으로 시작합니다.
 
 ## 계산 방법 요약
 

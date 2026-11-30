@@ -1,6 +1,6 @@
 // 배선도 아래의 결과 영역: 핵심 수치, 경고, 물량표, 수배전반·피더, 비교, 스윕, 케이블 DB, 계산 가정
 
-import { CABLE_CATEGORIES, CABLE_FAMILIES, OBJECTIVES, OPT_DIMENSIONS, familyOf, mvName, unitPrice } from '../engine/index.js';
+import { CABLE_CATEGORIES, CABLE_FAMILIES, OBJECTIVES, OPT_DIMENSIONS, familyOf, mvName, priceBookEntry, unitPrice } from '../engine/index.js';
 import { penaltyBars, scatterPlot, stackedColumns, stackedRows, thinSplit } from './charts.js';
 import { scheduleRows } from './exporters.js';
 import { add, auto, clear, eok, h, num, put, s as svgEl, toCsv } from './dom.js';
@@ -845,7 +845,8 @@ export function renderCableDb(root, r, ui) {
     const body = h('tbody');
     for (const z of fam.sizes) {
       const key = `${fam.id}|${z.s}`;
-      const est = unitPrice(fam, z.s, p.econ, {});
+      const est = unitPrice(fam, z.s, p.econ, {}, p.cables.priceBook);
+      const booked = !!priceBookEntry(p.cables.priceBook, key);
       const ov = p.cables.priceOverrides[key];
       const input = h('input', { type: 'number', id: `price-${fam.id}-${z.s}`, min: '0', step: '100', placeholder: num(est), value: ov == null ? '' : String(ov), 'aria-label': `${fam.short} ${z.s}㎟ 단가` });
       input.addEventListener('change', () => ui.setPrice(key, input.value));
@@ -856,7 +857,7 @@ export function renderCableDb(root, r, ui) {
           h('td', { class: 'r' }, num(z.s), !z.std ? h('span', { class: 'tag', text: fam.stdName ? '주요 외' : '표준 외' }) : null, inUse.has(key) ? h('span', { class: 'tag on', text: '사용 중' }) : null),
           installs.map(([k]) => h('td', { class: 'r' }, num(z.amp[k]), z.est || (z.estAt && z.estAt[k]) ? h('span', { class: 'approx', title: '추정·외삽값', text: '≈' }) : null)),
           h('td', { class: 'r', text: String(z.r20) }),
-          h('td', { class: 'r', text: num(est) }),
+          h('td', { class: 'r' }, num(est), booked ? h('span', { class: 'tag', title: '견적기의 케이블 단가 공식에서 받은 값', text: '견적기' }) : null),
           h('td', { class: 'r' }, input),
         ),
       );

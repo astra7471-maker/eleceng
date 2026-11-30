@@ -116,6 +116,8 @@ export const DEFAULT_PARAMS = {
       maxSizes: 0,
     },
     priceOverrides: {}, // { 'family|size': 원/m }
+    // 바깥 프로그램(견적기)이 넘겨준 단가표. 없으면 null. 형식은 cables.js 의 priceBookEntry() 참고
+    priceBook: null,
   },
   econ: {
     cuPrice: 18000, // 원/kg (2026-11 LME 환산 수준의 가정값)
@@ -225,7 +227,7 @@ export function deepMerge(base, over) {
   for (const k of Object.keys(base)) {
     const b = base[k];
     const o = over ? over[k] : undefined;
-    if (isObj(b) && k !== 'overrides' && k !== 'priceOverrides') out[k] = deepMerge(b, isObj(o) ? o : undefined);
+    if (isObj(b) && k !== 'overrides' && k !== 'priceOverrides' && k !== 'priceBook') out[k] = deepMerge(b, isObj(o) ? o : undefined);
     else out[k] = o === undefined ? clone(b) : clone(o);
   }
   return out;
@@ -319,6 +321,7 @@ export function normalizeParams(input) {
   p.v = PARAMS_VERSION;
   if (!isObj(p.station.overrides)) p.station.overrides = {};
   if (!isObj(p.cables.priceOverrides)) p.cables.priceOverrides = {};
+  if (!isObj(p.cables.priceBook) || !isObj(p.cables.priceBook.items)) p.cables.priceBook = null;
   if (p.site.mode !== 'polygon' || !Array.isArray(p.site.polygon) || p.site.polygon.length < 3) {
     p.site.mode = 'auto';
   }

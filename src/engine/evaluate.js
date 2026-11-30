@@ -12,12 +12,14 @@ import {
   circuitPerformance,
   familyOf,
   groupFactor,
+  hasPriceOverride,
   installOf,
   lossValuePerW,
   metalKgPerM,
   mvClassOf,
   mvName,
   parallelFactor,
+  priceBookEntry,
   resistanceAt,
   shortCircuitMinSize,
   sizeCircuit,
@@ -167,7 +169,7 @@ export function evaluate(input, cache = null) {
     const spec = { ...cab[cat] };
     const fam = familyOf(spec.family, cat);
     spec.install = installOf(fam, spec.install);
-    return { spec, fam, ctx: { tempC: cab.tempC, lossValue: lossVal, price: (s) => unitPrice(fam, s, p.econ, cab.priceOverrides) } };
+    return { spec, fam, ctx: { tempC: cab.tempC, lossValue: lossVal, price: (s) => unitPrice(fam, s, p.econ, cab.priceOverrides, cab.priceBook) } };
   };
   const colCat = isCentral ? 'dcMain' : 'lv';
   const DC = specOf('dcString');
@@ -710,8 +712,15 @@ export function evaluate(input, cache = null) {
       // 포설비(가닥·m 당) + 단말 처리비(도체 끝 1개소 당, 회로마다 양 끝)
       r.install = r.cableLen * perM[r.cat] + r.circuits * CABLE_CATEGORIES[r.cat].conductors * r.parallel * 2 * perTerm[r.cat];
       installAll += r.install;
-      if (cab.priceOverrides[`${fam.id}|${r.size}`] != null && cab.priceOverrides[`${fam.id}|${r.size}`] !== '') model.c0 += r.cost;
-      else {
+      const priceKey = `${fam.id}|${r.size}`;
+      const booked = priceBookEntry(cab.priceBook, priceKey);
+      if (hasPriceOverride(cab.priceOverrides, priceKey)) model.c0 += r.cost;
+      else if (booked) {
+        // 견적기 단가표: 금속 값에 비례하는 부분만 금속 단가를 따라 움직인다
+        model.aCu += r.cableLen * booked.kCu;
+        model.aAl += r.cableLen * booked.kAl;
+        model.c0 += r.cableLen * booked.fixed;
+      } else {
         model.aCu += r.cuKg * (1 + fam.price.m);
         model.aAl += r.alKg * (1 + fam.price.m);
         model.c0 += r.cableLen * (fam.price.a + fam.price.b * r.size);
