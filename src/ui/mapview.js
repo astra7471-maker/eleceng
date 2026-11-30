@@ -1,5 +1,6 @@
 // 배선도: 부지·어레이·기기·케이블 경로를 캔버스에 그리고, 이동·확대·끌어 옮기기를 처리한다.
 
+import { pointInPolygon } from '../engine/geometry.js';
 import { cssVar, h, num } from './dom.js';
 
 const ZONES = 6;
@@ -8,7 +9,7 @@ const COL_WIDTHS = [1.4, 2, 2.7, 3.4, 4.2];
 const DC_BUCKETS = [1, 8, 32, 128, 512];
 const DC_WIDTHS = [0.8, 1.4, 2.2, 3.2, 4.4];
 const COL_SHIFT = 2.5; // 집전 케이블을 비켜 그리는 픽셀
-const MV_SHIFT = 2.5; // 22.9kV 첫 줄을 비켜 그리는 픽셀
+const MV_SHIFT = 2.5; // 내부망 첫 줄을 비켜 그리는 픽셀
 
 function bucketOf(count, buckets) {
   let b = 0;
@@ -44,6 +45,7 @@ export class MapView {
     this.active = false;
     this.bboxKey = '';
     this.editPoly = null;
+    this.editHoles = [];
     this.mvScreen = [];
     this.colors = {};
     this._frame = 0;
@@ -80,7 +82,10 @@ export class MapView {
   // ── 외부에서 부르는 것 ──────────────────────────────────────────
   setResult(r) {
     this.r = r;
-    if (!this.drag || this.drag.type !== 'vertex') this.editPoly = r.site.poly.map((p) => [p[0], p[1]]);
+    if (!this.drag || (this.drag.type !== 'vertex' && this.drag.type !== 'hole')) {
+      this.editPoly = r.site.poly.map((p) => [p[0], p[1]]);
+      this.editHoles = (r.site.holes || []).map((hole) => hole.map((p) => [p[0], p[1]]));
+    }
     this.prep();
     const bb = r.site.bbox;
     const key = [bb.minX, bb.minY, bb.maxX, bb.maxY].map((v) => Math.round(v)).join(',');
@@ -189,9 +194,12 @@ export class MapView {
       }
     }
 
+    // 부지와 제외 구역을 한 경로에 담아 짝홀(evenodd) 규칙으로 칠하면 제외 구역이 뚫려 보인다
     this.sitePath = new Path2D();
-    r.site.poly.forEach((p, i) => (i ? this.sitePath.lineTo(p[0], p[1]) : this.sitePath.moveTo(p[0], p[1])));
-    this.sitePath.closePath();
+    for (const ring of [r.site.poly, ...(r.site.holes || [])]) {
+      ring.forEach((p, i) => (i ? this.sitePath.lineTo(p[0], p[1]) : this.sitePath.moveTo(p[0], p[1])));
+      this.sitePath.closePath();
+    }
     this.roadPath = new Path2D();
     const bb = r.site.bbox;
     for (const x of r.site.roadsV) {
@@ -299,9 +307,9 @@ export class MapView {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.fillStyle = col['map-site'];
-    ctx.fill(this.sitePath);
+    ctx.fill(this.sitePath, 'evenodd');
     ctx.save();
-    ctx.clip(this.sitePath);
+    ctx.clip(this.sitePath, 'evenodd');
     ctx.strokeStyle = col['map-road'];
     ctx.lineWidth = Math.max(r.params.layout.roadWidth, 1.5 / s);
     ctx.lineCap = 'butt';
@@ -347,7 +355,7 @@ export class MapView {
     ctx.lineWidth = 1.25 / s;
     ctx.stroke(this.sitePath);
     if (L.col) {
-      // 같은 도로를 쓰는 22.9kV 와 겹치지 않게 집전 케이블은 도로 오른쪽·아래로 비켜 그린다.
+      // 같은 도로를 쓰는 내부망 케이블과 겹치지 않게 집전 케이블은 도로 오른쪽·아래로 비켜 그린다.
       worldSpace(COL_SHIFT, COL_SHIFT);
       ctx.strokeStyle = col['s-col'];
       ctx.globalAlpha = dim ? 0.3 : 1;
@@ -478,8 +486,12 @@ export class MapView {
   }
 
   renderSiteHandles(ctx, X, Y) {
+    this.renderRingHandles(ctx, X, Y, this.editPoly);
+    for (const hole of this.editHoles) this.renderRingHandles(ctx, X, Y, hole);
+  }
+
+  renderRingHandles(ctx, X, Y, P) {
     const col = this.colors;
-    const P = this.editPoly;
     ctx.strokeStyle = col.sel;
     ctx.lineWidth = 1.5;
     ctx.setLineDash([5, 4]);
@@ -577,14 +589,21 @@ export class MapView {
     const X = (wx) => this.ox + wx * this.scale;
     const Y = (wy) => this.oy - wy * this.scale;
     if (this.mode === 'site' && this.editPoly) {
-      const P = this.editPoly;
-      for (let i = 0; i < P.length; i++) {
-        if (Math.abs(X(P[i][0]) - x) <= 9 && Math.abs(Y(P[i][1]) - y) <= 9) return { type: 'vertex', i };
+      // ring: -1 = 부지 경계, 0 이상 = 그 번호의 제외 구역
+      const rings = [[-1, this.editPoly], ...this.editHoles.map((hole, hi) => [hi, hole])];
+      for (const [ring, P] of rings) {
+        for (let i = 0; i < P.length; i++) {
+          if (Math.abs(X(P[i][0]) - x) <= 9 && Math.abs(Y(P[i][1]) - y) <= 9) return { type: 'vertex', ring, i };
+        }
       }
-      for (let i = 0; i < P.length; i++) {
-        const b = P[(i + 1) % P.length];
-        if (Math.hypot(X((P[i][0] + b[0]) / 2) - x, Y((P[i][1] + b[1]) / 2) - y) <= 8) return { type: 'mid', i };
+      for (const [ring, P] of rings) {
+        for (let i = 0; i < P.length; i++) {
+          const b = P[(i + 1) % P.length];
+          if (Math.hypot(X((P[i][0] + b[0]) / 2) - x, Y((P[i][1] + b[1]) / 2) - y) <= 8) return { type: 'mid', ring, i };
+        }
       }
+      const [wx, wy] = this.world(x, y);
+      for (let hi = 0; hi < this.editHoles.length; hi++) if (pointInPolygon(wx, wy, this.editHoles[hi])) return { type: 'hole', ring: hi };
       return null;
     }
     if (r.substation && Math.hypot(X(r.substation.x) - x, Y(r.substation.y) - y) <= 12) return { type: 'sub' };
@@ -637,14 +656,17 @@ export class MapView {
     }
     const hit = this.hitTest(p.x, p.y);
     const base = { x0: p.x, y0: p.y, moved: false };
-    if (hit && hit.type === 'vertex') this.drag = { ...base, type: 'vertex', i: hit.i };
+    if (hit && hit.type === 'vertex') this.drag = { ...base, type: 'vertex', ring: hit.ring, i: hit.i };
     else if (hit && hit.type === 'mid') {
-      const P = this.editPoly;
+      const P = this.ringOf(hit.ring);
       const a = P[hit.i];
       const b = P[(hit.i + 1) % P.length];
       P.splice(hit.i + 1, 0, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
-      this.drag = { ...base, type: 'vertex', i: hit.i + 1, moved: true };
+      this.drag = { ...base, type: 'vertex', ring: hit.ring, i: hit.i + 1, moved: true };
       this.draw();
+    } else if (hit && hit.type === 'hole') {
+      const [wx0, wy0] = this.world(p.x, p.y);
+      this.drag = { ...base, type: 'hole', ring: hit.ring, wx0, wy0, orig: this.editHoles[hit.ring].map((q) => [q[0], q[1]]) };
     } else if (hit && hit.type === 'station') this.drag = { ...base, type: 'station', id: hit.id };
     else if (hit && hit.type === 'sub') this.drag = { ...base, type: 'sub' };
     else this.drag = { ...base, type: 'pan', ox: this.ox, oy: this.oy, hit };
@@ -677,10 +699,28 @@ export class MapView {
     } else if (g.type === 'station') this.live(() => this.hooks.moveStation(g.id, wx, wy, false));
     else if (g.type === 'sub') this.live(() => this.hooks.moveSub(wx, wy, false));
     else if (g.type === 'vertex') {
-      this.editPoly[g.i] = [Math.round(wx), Math.round(wy)];
+      this.ringOf(g.ring)[g.i] = [Math.round(wx), Math.round(wy)];
       this.draw();
-      this.live(() => this.hooks.editSite(this.editPoly.map((q) => [q[0], q[1]]), false));
+      this.live(() => this.emitSite(false));
+    } else if (g.type === 'hole') {
+      const dx = Math.round(wx - g.wx0);
+      const dy = Math.round(wy - g.wy0);
+      this.editHoles[g.ring] = g.orig.map((q) => [q[0] + dx, q[1] + dy]);
+      this.draw();
+      this.live(() => this.emitSite(false));
     }
+  }
+
+  ringOf(ring) {
+    return ring < 0 ? this.editPoly : this.editHoles[ring];
+  }
+
+  emitSite(done) {
+    this.hooks.editSite(
+      this.editPoly.map((q) => [q[0], q[1]]),
+      this.editHoles.map((hole) => hole.map((q) => [q[0], q[1]])),
+      done,
+    );
   }
 
   onUp(e, cancelled) {
@@ -704,7 +744,7 @@ export class MapView {
     this._live = null;
     if (g.type === 'station') this.hooks.moveStation(g.id, wx, wy, true);
     else if (g.type === 'sub') this.hooks.moveSub(wx, wy, true);
-    else if (g.type === 'vertex') this.hooks.editSite(this.editPoly.map((q) => [q[0], q[1]]), true);
+    else if (g.type === 'vertex' || g.type === 'hole') this.emitSite(true);
   }
 
   /** 끄는 동안의 재계산은 프레임당 한 번만 */
@@ -719,11 +759,23 @@ export class MapView {
     });
   }
 
-  /** 편집 중인 꼭짓점 삭제(꼭짓점이 4개 이상일 때) */
-  removeVertex(i) {
-    if (!this.editPoly || this.editPoly.length <= 3) return;
-    this.editPoly.splice(i, 1);
-    this.hooks.editSite(this.editPoly.map((q) => [q[0], q[1]]), true);
+  /** 편집 중인 꼭짓점 삭제. 부지는 꼭짓점 4개 이상일 때만, 제외 구역은 3개 남으면 구역째 지운다. */
+  removeVertex(ring, i) {
+    if (!this.editPoly) return;
+    if (ring < 0) {
+      if (this.editPoly.length <= 3) return;
+      this.editPoly.splice(i, 1);
+    } else if (this.editHoles[ring].length <= 3) this.editHoles.splice(ring, 1);
+    else this.editHoles[ring].splice(i, 1);
+    this.setHover(null);
+    this.emitSite(true);
+  }
+
+  removeHole(ring) {
+    if (!this.editHoles[ring]) return;
+    this.editHoles.splice(ring, 1);
+    this.setHover(null);
+    this.emitSite(true);
   }
 
   onWheel(e) {
@@ -745,7 +797,8 @@ export class MapView {
     else if (e.key === 'ArrowRight') this.ox -= step;
     else if (e.key === 'ArrowUp') this.oy += step;
     else if (e.key === 'ArrowDown') this.oy -= step;
-    else if ((e.key === 'Delete' || e.key === 'Backspace') && this.mode === 'site' && this.hover && this.hover.type === 'vertex') this.removeVertex(this.hover.i);
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && this.mode === 'site' && this.hover && this.hover.type === 'vertex') this.removeVertex(this.hover.ring, this.hover.i);
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && this.mode === 'site' && this.hover && this.hover.type === 'hole') this.removeHole(this.hover.ring);
     else return;
     e.preventDefault();
     this.draw();
@@ -759,7 +812,7 @@ export class MapView {
       this.canvas.style.cursor = this.mode === 'site' ? 'crosshair' : '';
       return;
     }
-    this.canvas.style.cursor = hit.type === 'station' || hit.type === 'sub' || hit.type === 'vertex' || hit.type === 'mid' ? 'move' : 'pointer';
+    this.canvas.style.cursor = ['station', 'sub', 'vertex', 'mid', 'hole'].includes(hit.type) ? 'move' : 'pointer';
     const content = this.tipContent(hit);
     if (!content) {
       tip.hidden = true;
@@ -793,7 +846,7 @@ export class MapView {
       ];
       if (S.colLen > 0) out.push(row(`${colName} 회로 길이 합`, `${num(S.colLen / 1000, 2)} km`));
       if (S.feeder >= 0) out.push(row(`피더 (변전소에서 ${S.order + 1}번째)`, `F${S.feeder + 1}`));
-      out.push(row('22.9kV 누적 전압강하', `${num(S.vdMv, 2)} %`));
+      out.push(row(`${r.mvName} 누적 전압강하`, `${num(S.vdMv, 2)} %`));
       out.push(h('div', { class: 'tip-n', text: S.manual ? '수동으로 옮긴 위치 · 끌어서 다시 옮기기' : '끌어서 위치 옮기기 · 눌러서 구역 보기' }));
       return out;
     }
@@ -822,13 +875,14 @@ export class MapView {
     if (hit.type === 'sub') {
       return [
         h('div', { class: 'tip-t', text: '변전소 (연계점)' }),
-        row('22.9kV 피더', `${num(r.feeders.length)}회선`),
+        row(`${r.mvName} 피더`, `${num(r.feeders.length)}회선`),
         row('집전 용량', `${num(r.feeders.reduce((sum, f) => sum + f.kva, 0) / 1000, 1)} MVA`),
         h('div', { class: 'tip-n', text: '끌어서 위치 옮기기' }),
       ];
     }
     if (hit.type === 'vertex') return [h('div', { class: 'tip-n', text: '끌어서 옮기기 · Delete 로 삭제' })];
     if (hit.type === 'mid') return [h('div', { class: 'tip-n', text: '끌어서 꼭짓점 추가' })];
+    if (hit.type === 'hole') return [h('div', { class: 'tip-t', text: '제외 구역' }), h('div', { class: 'tip-n', text: '끌어서 옮기기 · Delete 로 삭제' })];
     return null;
   }
 }

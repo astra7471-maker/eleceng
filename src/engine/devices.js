@@ -5,38 +5,64 @@ import { NODE_TOL, RoadNet } from './network.js';
 
 export const ROAD_KINDS = ['perim', 'v', 'h'];
 
-/** 외곽(부지 경계) + 남북 도로 + 동서 도로로 이루어진 그래프 */
+/**
+ * 외곽(부지 경계) + 제외 구역 둘레 + 남북 도로 + 동서 도로로 이루어진 그래프.
+ * 도로는 부지 안쪽이면서 제외 구역 바깥인 구간에만 놓이고, 끝은 경계나 제외 구역 둘레에 이어진다.
+ */
 export function buildNetwork(layout) {
   const net = new RoadNet();
-  const poly = layout.poly;
-  const n = poly.length;
-  const vNode = poly.map(([x, y]) => net.addNode(x, y));
-  const perim = [];
-  for (let i = 0; i < n; i++) {
-    const a = poly[i];
-    const b = poly[(i + 1) % n];
-    perim.push(net.addLine(a[0], a[1], b[0], b[1], 'perim', vNode[i], vNode[(i + 1) % n]));
-  }
-  const onEdge = (edge, x, y) => net.attach(perim[edge], Math.hypot(x - poly[edge][0], y - poly[edge][1]));
+  const rings = [layout.poly, ...(layout.holes || [])];
+  const ringLines = rings.map((poly) => {
+    const n = poly.length;
+    const vNode = poly.map(([x, y]) => net.addNode(x, y));
+    const lines = [];
+    for (let i = 0; i < n; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % n];
+      lines.push(net.addLine(a[0], a[1], b[0], b[1], 'perim', vNode[i], vNode[(i + 1) % n]));
+    }
+    return lines;
+  });
+  const onEdge = (c, x, y) => net.attach(ringLines[c.ri][c.edge], Math.hypot(x - rings[c.ri][c.edge][0], y - rings[c.ri][c.edge][1]));
+  // 주사선을 따라가며 '부지 안 & 제외 구역 밖'인 구간을 뽑는다
+  const spans = (scan, at) => {
+    const ev = [];
+    rings.forEach((poly, ri) => {
+      for (const c of scan(poly, at)) ev.push({ v: c.v, ri, edge: c.edge });
+    });
+    ev.sort((p, q) => p.v - q.v);
+    const inHole = new Array(rings.length).fill(false);
+    let inSite = false;
+    let depth = 0;
+    let start = null;
+    const out = [];
+    for (const e of ev) {
+      const was = inSite && depth === 0;
+      if (e.ri === 0) inSite = !inSite;
+      else {
+        inHole[e.ri] = !inHole[e.ri];
+        depth += inHole[e.ri] ? 1 : -1;
+      }
+      const now = inSite && depth === 0;
+      if (!was && now) start = e;
+      else if (was && !now && start) {
+        if (e.v - start.v >= 1) out.push({ a: start, b: e });
+        start = null;
+      }
+    }
+    return out;
+  };
 
   const vLines = [];
   for (const x of layout.roadsV) {
-    const cr = scanY(poly, x);
-    for (let k = 0; k + 1 < cr.length; k += 2) {
-      const a = cr[k];
-      const b = cr[k + 1];
-      if (b.v - a.v < 1) continue;
-      const li = net.addLine(x, a.v, x, b.v, 'v', onEdge(a.edge, x, a.v), onEdge(b.edge, x, b.v));
+    for (const { a, b } of spans(scanY, x)) {
+      const li = net.addLine(x, a.v, x, b.v, 'v', onEdge(a, x, a.v), onEdge(b, x, b.v));
       vLines.push({ li, x, y0: a.v, y1: b.v });
     }
   }
   for (const y of layout.roadsH) {
-    const cr = scanX(poly, y);
-    for (let k = 0; k + 1 < cr.length; k += 2) {
-      const a = cr[k];
-      const b = cr[k + 1];
-      if (b.v - a.v < 1) continue;
-      const li = net.addLine(a.v, y, b.v, y, 'h', onEdge(a.edge, a.v, y), onEdge(b.edge, b.v, y));
+    for (const { a, b } of spans(scanX, y)) {
+      const li = net.addLine(a.v, y, b.v, y, 'h', onEdge(a, a.v, y), onEdge(b, b.v, y));
       for (const V of vLines) {
         if (V.x > a.v + NODE_TOL && V.x < b.v - NODE_TOL && y > V.y0 + NODE_TOL && y < V.y1 - NODE_TOL) {
           const id = net.attach(V.li, y - V.y0);
@@ -98,10 +124,14 @@ export function snapToRoad(net, x, y) {
  *  - center  : 묶음 중심에 가장 가까운 테이블 끝(어레이 내부). 행 통로를 따라 도로로 나간다.
  *  - roadside: 그 행이 만나는 남북 도로(또는 외곽) 중 묶음 중심에 가까운 쪽.
  *  - station : 기기는 수배전반 옆에 모이지만, 군집 계산용 기준점은 roadside 와 같다.
+ *  - auto    : 묶음 중심과 도로 사이에서 (DC 스트링 비용 + 집전 케이블·트렌치 비용)이 가장 작은 지점.
+ * @param unit {{dcPerM:number, colPerM:number}} auto 배치에 쓰는 단위 비용.
+ *   dcPerM = 스트링 1회로를 경로 1 m 늘릴 때의 비용, colPerM = 집전 회로(+ 행 통로 트렌치) 1 m 의 비용
  */
-export function placeDevices(p, layout, grouping, net) {
+export function placeDevices(p, layout, grouping, net, unit = null) {
   const mode = p.inverter.placement;
   const { tables } = layout;
+  const step = layout.dims.tableLen + p.layout.tableGap;
   const crossCache = new Map();
   const crossAt = (y) => {
     const key = Math.round(y * 1000);
@@ -129,13 +159,23 @@ export function placeDevices(p, layout, grouping, net) {
     }
     const T = tables[best];
     const access = rowAccess(crossAt(T.y), T.x0, T.x1);
+    const side = Math.abs(g.cx - access.west.x) <= Math.abs(g.cx - access.east.x) ? access.west : access.east;
+    const xCenter = Math.abs(g.cx - T.x0) <= Math.abs(g.cx - T.x1) ? T.x0 : T.x1;
     let x;
+    if (mode === 'center') x = xCenter;
+    else if (mode === 'auto' && unit) x = bestPosition(g, tables, T.y, xCenter, side.x, step, unit);
+    else x = side.x;
+
     let node;
     let rx; // 케이블이 나가는 도로의 x (군집 초기 분할에 쓴다)
     let li = -1; // 기기가 놓인 도로·외곽 선 (어레이 내부면 -1)
-    if (mode === 'center') {
-      x = Math.abs(g.cx - T.x0) <= Math.abs(g.cx - T.x1) ? T.x0 : T.x1;
-      rx = Math.abs(x - access.west.x) <= Math.abs(x - access.east.x) ? access.west.x : access.east.x;
+    if (Math.abs(x - side.x) < 1e-6) {
+      x = side.x;
+      rx = side.x;
+      li = side.li;
+      node = net.attach(side.li, side.t);
+    } else {
+      rx = mode === 'center' ? (Math.abs(x - access.west.x) <= Math.abs(x - access.east.x) ? access.west.x : access.east.x) : side.x;
       const key = `${Math.round(T.y * 1000)}|${Math.round(access.west.x * 1000)}`;
       let row = rowLines.get(key);
       if (!row) {
@@ -145,16 +185,40 @@ export function placeDevices(p, layout, grouping, net) {
         rowLines.set(key, row);
       }
       node = net.attach(row.li, x - row.x0);
-    } else {
-      const side = Math.abs(g.cx - access.west.x) <= Math.abs(g.cx - access.east.x) ? access.west : access.east;
-      x = side.x;
-      rx = side.x;
-      li = side.li;
-      node = net.attach(side.li, side.t);
     }
     devices.push({ id: g.id, x, y: T.y, rx, li, node, strings: g.strings, tables: g.tables });
   }
   return { devices, crossAt };
+}
+
+/**
+ * 묶음 중심(xCenter)에서 도로(xRoad)까지 테이블 한 칸씩 옮겨 보며 비용이 가장 작은 x 를 고른다.
+ * 도로 쪽으로 갈수록 DC 스트링은 길어지고 집전 케이블과 행 통로 트렌치는 짧아진다.
+ */
+function bestPosition(g, tables, y, xCenter, xRoad, step, unit) {
+  const dir = xRoad < xCenter ? -1 : 1;
+  const cands = [xRoad]; // 비용이 같으면 접근하기 쉬운 도로 쪽을 고르도록 도로부터 본다
+  const n = Math.max(0, Math.floor(Math.abs(xRoad - xCenter) / step + 1e-9));
+  for (let k = n; k >= 0; k--) {
+    const x = xCenter + dir * k * step;
+    if (Math.abs(x - xRoad) > 1e-6) cands.push(x);
+  }
+  let best = xRoad;
+  let bestCost = Infinity;
+  for (const x of cands) {
+    let dc = 0;
+    for (const m of g.tables) {
+      const T = tables[m.t];
+      const xt = x <= T.x0 ? T.x0 : x >= T.x1 ? T.x1 : x;
+      dc += m.n * (Math.abs(xt - x) + Math.abs(T.y - y));
+    }
+    const cost = dc * unit.dcPerM + Math.abs(x - xRoad) * unit.colPerM;
+    if (cost < bestCost - 1e-9) {
+      bestCost = cost;
+      best = x;
+    }
+  }
+  return best;
 }
 
 /** 한 행에서 테이블 양쪽으로 가장 가까운 도로(외곽 포함) 교차점 */

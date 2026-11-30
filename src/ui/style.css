@@ -20,6 +20,7 @@
   --s-loss: #eda100;
   --s-trench: #e87ba4;
   --s-equip: #008300;
+  --s-install: #6250d6;
   --s-cu: #e34948;
   --s-al: #6250d6;
   --warn: #fab219;
@@ -60,6 +61,7 @@
     --s-loss: #c98500;
     --s-trench: #d55181;
     --s-equip: #0ca30c;
+    --s-install: #9085e9;
     --s-cu: #e66767;
     --s-al: #9085e9;
     --warn: #fab219;
@@ -96,6 +98,7 @@
   --s-loss: #c98500;
   --s-trench: #d55181;
   --s-equip: #0ca30c;
+  --s-install: #9085e9;
   --s-cu: #e66767;
   --s-al: #9085e9;
   --warn: #fab219;
@@ -588,6 +591,64 @@ input[type='range'] {
   font-size: 12px;
   min-height: 1em;
 }
+/* 내부망 전압만 바꿨을 때의 차이 (22.9kV ↔ 33kV) */
+.f-cmp {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  transition: opacity 0.15s;
+}
+.f-cmp:empty {
+  display: none;
+}
+.f-cmp.stale {
+  opacity: 0.55;
+}
+.f-cmp-h {
+  color: var(--ink);
+}
+.f-cmp ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+.f-cmp li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+.f-cmp li .k {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.f-cmp li .v {
+  white-space: nowrap;
+  color: var(--ink);
+}
+.f-cmp .d {
+  min-width: 4.2ch;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--ink-3);
+}
+.f-cmp-h .d {
+  min-width: 0;
+}
+.f-cmp .d.dn,
+.f-cmp .d.up {
+  color: var(--ink);
+  font-weight: 600;
+}
+.f-cmp-n {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+}
 .f-custom {
   display: flex;
   flex-direction: column;
@@ -1047,11 +1108,14 @@ input[type='range'] {
   justify-content: space-between;
 }
 .panel-lede {
-  flex: 1 1 320px;
+  flex: none;
   max-width: 72ch;
   color: var(--ink-2);
   font-size: 12.5px;
   line-height: 1.6;
+}
+.panel-head > .panel-lede {
+  flex: 1 1 320px;
 }
 .h3 {
   margin-top: 6px;
@@ -1491,4 +1555,331 @@ input[type='range'] {
 .map-canvas.static {
   cursor: inherit;
   pointer-events: none;
+}
+
+/* 선택지별 영향 · 산점도 */
+.effects {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: 12px 26px;
+}
+.eff h4 {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.eff-row {
+  display: grid;
+  grid-template-columns: minmax(0, 7.5em) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-height: 22px;
+}
+.eff-l {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.eff-row.opt .eff-l {
+  color: var(--ink);
+  font-weight: 600;
+}
+.eff-track {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  border-left: 1px solid var(--line-2);
+  padding-left: 0;
+  height: 20px;
+}
+.eff-track b {
+  display: block;
+  flex: 0 1 auto; /* 값 표기가 들어갈 자리가 모자라면 막대가 줄어든다 */
+  height: 12px;
+  min-width: 2px;
+  background: var(--ink-3);
+  border-radius: 0 3px 3px 0;
+  opacity: 0.6;
+}
+.eff-track .eff-v {
+  flex: 0 0 auto;
+}
+.eff-v {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.eff-row.opt .eff-v {
+  padding: 0 5px;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink);
+  margin-left: 6px;
+}
+.eff-v.na {
+  color: var(--ink-3);
+  margin-left: 6px;
+}
+.scatter .pt {
+  fill: var(--ink-3);
+  fill-opacity: 0.4;
+}
+.scatter .pt.par {
+  fill: var(--ink);
+  fill-opacity: 1;
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.scatter .front {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.scatter .ring {
+  fill: none;
+  stroke: var(--sel);
+  stroke-width: 2.5;
+}
+.scatter .hover {
+  fill: none;
+  stroke: var(--ink-2);
+  stroke-width: 1.25;
+}
+.dotk {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  opacity: 0.55;
+}
+.dotk.par {
+  background: var(--ink);
+  opacity: 1;
+}
+.dotk.pick {
+  background: none;
+  border: 2.5px solid var(--sel);
+  opacity: 1;
+  width: 12px;
+  height: 12px;
+}
+
+/* 자동 최적화 */
+.opt-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 10px 18px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.opt-form fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.opt-form legend,
+.opt-form .lbl {
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 3px;
+}
+.opt-form .ck {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.opt-form .ck input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+.opt-form .hint {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  line-height: 1.5;
+}
+.opt-run {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+.opt-best {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 0;
+  background: var(--surface);
+  border: 1px solid var(--ink);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.opt-best > div {
+  padding: 12px 14px;
+  margin: 0 -1px -1px 0;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.opt-best h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.opt-best .big {
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.opt-best dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 12px;
+  font-size: 12.5px;
+}
+.opt-best dt {
+  color: var(--ink-2);
+}
+.opt-best dd {
+  margin: 0;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.tbl tr.picked > * {
+  background: var(--inset);
+}
+
+.row-btns {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.map-export {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  padding: 0 10px 8px;
+  font-size: 12px;
+}
+
+/* 단선 구성도 */
+.sld-wrap {
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.sld {
+  display: block;
+  font-family: var(--font);
+}
+.sld .bus {
+  stroke: var(--ink);
+  stroke-width: 4;
+  stroke-linecap: square;
+}
+.sld .mv {
+  stroke: var(--s-mv);
+  stroke-width: 2.5;
+  fill: none;
+}
+.sld .mv.open {
+  stroke-dasharray: 2 5;
+}
+.sld .lv {
+  stroke: var(--s-col);
+  stroke-width: 2;
+}
+.sld .sym {
+  fill: var(--surface);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+.sld .dot {
+  fill: var(--ink);
+}
+.sld text {
+  fill: var(--ink-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.sld text.name {
+  fill: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.sld text.seg {
+  fill: var(--ink);
+  font-size: 11px;
+}
+.sld .st,
+.sld .fd {
+  cursor: pointer;
+  outline: none;
+}
+.sld .st:hover .sym,
+.sld .st:focus-visible .sym,
+.sld .st.on .sym {
+  stroke: var(--sel);
+  stroke-width: 2.5;
+}
+.sld .fd.on text.name,
+.sld .fd:hover text.name {
+  text-decoration: underline;
+}
+
+/* 민감도 범위 막대 */
+.rng {
+  position: relative;
+  display: inline-block;
+  width: 132px;
+  height: 12px;
+  vertical-align: middle;
+  background: var(--inset);
+  border-radius: 2px;
+}
+.rng b {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  background: var(--ink-3);
+  border-radius: 2px;
+}
+.rng i {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  background: var(--ink);
+}
+.sens td {
+  white-space: normal;
+}
+.sens td.nw {
+  white-space: nowrap;
+}
+.hole-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
 }

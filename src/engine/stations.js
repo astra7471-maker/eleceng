@@ -26,9 +26,9 @@ function thinCandidates(net, nodes, max) {
  * 도로망 + 기기 기준점 + 거리 행렬.
  * D[d][c] = 기기 d 에서 수배전반 후보 지점 cand[c] 까지의 도로망 거리.
  */
-export function buildAnchors(p, layout, grouping) {
+export function buildAnchors(p, layout, grouping, unit = null) {
   const net = buildNetwork(layout);
-  const { devices, crossAt } = placeDevices(p, layout, grouping, net);
+  const { devices, crossAt } = placeDevices(p, layout, grouping, net, unit);
   const cand = thinCandidates(net, net.nodesOn(ROAD_KINDS), MAX_CANDIDATES);
   const n = devices.length;
   const nC = cand.length;

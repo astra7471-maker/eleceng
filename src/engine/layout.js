@@ -2,7 +2,7 @@
 // 테이블은 동서로 길게 놓이고, 남북으로 일정 피치의 행을 이룬다.
 // 남북 도로 사이의 띠를 '밴드', 동서 도로 사이의 묶음을 '블록'이라 부른다.
 
-import { bboxOf, ensureCCW, polygonArea, rectInside } from './geometry.js';
+import { bboxOf, ensureCCW, polygonArea, rectInside, rectTouchesPolygon } from './geometry.js';
 
 /** 모듈·구조물 치수와 스트링 용량 */
 export function tableDims(p) {
@@ -74,6 +74,9 @@ export function buildLayout(p) {
   const targetTables = Math.max(1, Math.round((L.dcMWp * 1000) / d.tableKwp));
   const custom = p.site.mode === 'polygon' && Array.isArray(p.site.polygon) && p.site.polygon.length >= 3;
   const poly = custom ? ensureCCW(p.site.polygon) : autoRect(p, d, targetTables);
+  // 제외 구역(저수지·철탑·건물 등)은 사용자 부지에서만 쓴다
+  const holes = custom ? (p.site.holes || []).filter((h) => h.length >= 3).map((h) => ensureCCW(h)) : [];
+  const holeBoxes = holes.map((h) => bboxOf(h));
   const bb = bboxOf(poly);
   const sb = L.setback;
   const x0 = bb.minX + sb;
@@ -104,6 +107,13 @@ export function buildLayout(p) {
           const tx1 = tx0 + d.tableLen;
           if (tx1 > bb.maxX - sb + eps) break;
           if (!isRect && !rectInside(poly, tx0, yc - half, tx1, yc + half, sb)) continue;
+          let blocked = false;
+          for (let hi = 0; hi < holes.length && !blocked; hi++) {
+            const hb = holeBoxes[hi];
+            if (tx1 < hb.minX - sb || tx0 > hb.maxX + sb || yc + half < hb.minY - sb || yc - half > hb.maxY + sb) continue;
+            blocked = rectTouchesPolygon(holes[hi], tx0, yc - half, tx1, yc + half, sb);
+          }
+          if (blocked) continue;
           tables.push({ x0: tx0, x1: tx1, y: yc, band: k, col: c, row: j * L.rowsPerBlock + r, block: j });
         }
       }
@@ -120,8 +130,9 @@ export function buildLayout(p) {
 
   return {
     poly,
+    holes,
     bbox: bb,
-    area: Math.abs(polygonArea(poly)),
+    area: Math.max(0, Math.abs(polygonArea(poly)) - holes.reduce((sum, h) => sum + Math.abs(polygonArea(h)), 0)),
     dims: d,
     tables,
     roadsV,

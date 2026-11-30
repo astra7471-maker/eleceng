@@ -1,12 +1,16 @@
 // 시나리오 기본값과 입력 정리.
 // 모든 값은 개념설계 비교용 대표값이며 화면에서 바꿀 수 있다.
 
+import { CABLE_FAMILIES, mvFamilyFor } from './cables.js';
+
 export const DEFAULT_PARAMS = {
+  v: 3, // 파라미터 형식 버전 (2: 트렌치 점유 기반 저감, 3: 포설·단말 공사비)
   name: '기본안',
   site: {
     mode: 'auto', // 'auto' = 목표 용량에 맞춘 직사각형, 'polygon' = 사용자 부지
     aspect: 1.6, // 동서 / 남북
     polygon: null, // [[x, y], ...] (m)
+    holes: [], // 제외 구역(저수지·철탑·건물 등) 다각형 목록. 사용자 부지에서만 쓴다
     preset: '', // 예시 부지를 골랐을 때의 이름(화면 표시용)
     capToTarget: true, // 사용자 부지에서 목표 용량까지만 배치
   },
@@ -28,7 +32,7 @@ export const DEFAULT_PARAMS = {
     maxKva: 352,
     acVoltage: 800,
     dcAcRatio: 1.1,
-    placement: 'roadside', // 'center' 어레이 내부 | 'roadside' 도로변 | 'station' 수배전반 옆 집중
+    placement: 'roadside', // 'center' 어레이 내부 | 'roadside' 도로변 | 'station' 수배전반 옆 집중 | 'auto' 비용 최적 위치
     combinerStrings: 24, // 센트럴: 접속반 1대당 스트링 수
   },
   station: {
@@ -38,15 +42,26 @@ export const DEFAULT_PARAMS = {
     overrides: {}, // { 번호: [x, y] } 수동 위치
   },
   mv: {
-    voltageKv: 22.9,
+    voltageKv: 22.9, // 내부망(집전선로) 전압: 22.9 또는 33. 바꿀 때는 setMvVoltage() 를 쓴다
     topology: 'chain', // 'radial' 방사형 | 'chain' 직렬(수지상) | 'loop' 루프
-    feederMaxMva: 15,
+    feederMaxMva: 15, // 피더 1회선 한도. 그 전압에서의 값(22.9kV 15 MVA = 33kV 21.6 MVA = 378 A)
     pf: 0.99,
+    faultKa: 0, // 내부망 모선 단락전류 (kA). 0 이면 단락 강도 검토를 하지 않는다
+    faultSec: 0.5, // 단락 지속(차단)시간 (s)
     substation: { preset: 'S', x: 0, y: 0 },
   },
   cables: {
     tempC: 20, // 전압강하·손실 계산 도체 온도
     slack: 1.05, // 경로 여유율
+    // 같은 트렌치에 함께 묻히는 회선 수로 저감계수를 자동 계산한다.
+    // 이때 각 구분의 derate 는 온도·토양 보정만 뜻한다. 끄면 derate 가 전체 저감계수다.
+    grouping: {
+      auto: true,
+      spacing: 0.25, // 관로 간격 (m): 0 밀착 | 0.25 | 0.5
+      lvPerTrench: 6, // 트렌치 한 열에 넣는 저압(DC 간선) 최대 회선 수
+      mvPerTrench: 3,
+      dcPerTrench: 60, // 인버터를 수배전반 옆에 모을 때 트렌치 한 열의 DC 스트링 최대 회로 수
+    },
     dcString: {
       family: 'pv-cu',
       mode: 'min', // 'min' 최소 굵기 | 'econ' 경제 굵기 | 'fixed' 고정
@@ -58,6 +73,7 @@ export const DEFAULT_PARAMS = {
       vdLimit: 1.5,
       endAllow: 3, // 양단 처리 여유 (회로 한쪽 방향당 m)
       returnRun: false, // 일자 결선 리턴 케이블 포함
+      maxSizes: 0, // 쓸 수 있는 굵기 종류 수 (0 = 제한 없음)
     },
     dcMain: {
       family: 'lv-al',
@@ -66,9 +82,10 @@ export const DEFAULT_PARAMS = {
       minSize: 95,
       maxParallel: 4,
       install: 'duct',
-      derate: 0.8,
+      derate: 1.1,
       vdLimit: 1.5,
       endAllow: 8,
+      maxSizes: 0,
     },
     lv: {
       family: 'lv-al',
@@ -77,24 +94,26 @@ export const DEFAULT_PARAMS = {
       minSize: 35,
       maxParallel: 4,
       install: 'duct',
-      derate: 0.8,
+      derate: 1.1, // 기준표(지중 20℃, 2.5 K·m/W) → 국내 통상 조건(25℃, 1.0~1.5 K·m/W) 보정
       vdLimit: 1.5,
       endAllow: 8,
       margin: 1.0, // 설계전류 여유율
+      maxSizes: 0,
     },
     mv: {
-      family: 'mv-cu',
+      family: 'mv-cu', // 전압 등급에 맞는 계열로 자동으로 맞춰진다(22.9kV: mv-*, 33kV: mv33-*)
       mode: 'min',
       size: 325,
       minSize: 60,
       maxParallel: 2,
       install: 'duct',
-      derate: 0.85,
+      derate: 1.0, // 기준표가 이미 지중 25℃, 1.0 K·m/W 조건
       vdLimit: 1.0,
       endAllow: 15,
       margin: 1.0,
       taper: true, // 구간별로 굵기를 줄여 나감
-      stdOnly: true, // 한전 표준 굵기(60·200·325·600㎟)만 사용
+      stdOnly: true, // 22.9kV: 한전 표준 굵기(60·200·325·600㎟)만, 33kV: 주요 굵기(50·95·150·240·400·630㎟)만 사용
+      maxSizes: 0,
     },
     priceOverrides: {}, // { 'family|size': 원/m }
   },
@@ -106,10 +125,25 @@ export const DEFAULT_PARAMS = {
     years: 20,
     discount: 5, // %
     trenchCost: 40000, // 원/m
-    stationFixed: 250, // 백만원/대
-    transformerPerKva: 30000, // 원/kVA
-    includeTrench: false,
-    includeStation: false,
+    stationFixed: 100, // 수배전반 1대 고정비: 22.9kV 개폐기·저압반·함체·기초 (백만원/대, 가정값)
+    transformerPerKva: 30000, // 변압기·저압 주차단기 등 용량에 비례하는 부분 (원/kVA, 가정값)
+    // 내부망이 33kV(36kV급)일 때 수배전반 설비비에 얹는 할증 (%, 가정값).
+    // 해외 가격표로는 변압기 +6% 안팎, 개폐장치는 +0~15% 부터 링메인유닛 약 3배까지여서 설비비 전체로 6~30% 범위다
+    equip33Pct: 15,
+    includeTrench: true, // 총비용에 트렌치 공사비 포함
+    includeStation: true, // 총비용에 수배전반 설비비 포함
+    includeLoss: true, // 총비용에 손실 현재가치 포함
+    // 포설·단말 공사비 (가정값). perM 은 케이블 1가닥 1 m, term 은 도체 한쪽 끝 1개소 기준
+    install: {
+      include: true,
+      dcPerM: 400,
+      lvPerM: 3000, // 저압 AC · DC 간선
+      mvPerM: 6000,
+      dcTerm: 2000,
+      lvTerm: 15000,
+      mvTerm: 350000, // 22.9kV 종단접속
+      mvTerm33: 420000, // 33kV(36kV급) 종단접속 (해외 가격표로는 24kV급의 1.1~1.4배)
+    },
   },
 };
 
@@ -143,6 +177,12 @@ const LIMITS = {
   'mv.voltageKv': [3, 66],
   'mv.feederMaxMva': [1, 200],
   'mv.pf': [0.8, 1],
+  'mv.faultKa': [0, 63],
+  'mv.faultSec': [0.05, 3],
+  'cables.grouping.spacing': [0, 1],
+  'cables.grouping.lvPerTrench': [1, 40],
+  'cables.grouping.mvPerTrench': [1, 20],
+  'cables.grouping.dcPerTrench': [1, 5000],
   'cables.tempC': [0, 90],
   'cables.slack': [1, 1.5],
   'econ.cuPrice': [0, 1e6],
@@ -154,16 +194,25 @@ const LIMITS = {
   'econ.trenchCost': [0, 1e7],
   'econ.stationFixed': [0, 1e5],
   'econ.transformerPerKva': [0, 1e7],
+  'econ.equip33Pct': [0, 300],
+  'econ.install.dcPerM': [0, 1e6],
+  'econ.install.lvPerM': [0, 1e6],
+  'econ.install.mvPerM': [0, 1e6],
+  'econ.install.dcTerm': [0, 1e7],
+  'econ.install.lvTerm': [0, 1e7],
+  'econ.install.mvTerm': [0, 1e8],
+  'econ.install.mvTerm33': [0, 1e8],
 };
 
 const CABLE_LIMITS = {
   size: [1, 2000],
   minSize: [1, 2000],
   maxParallel: [1, 12],
-  derate: [0.2, 1.2],
+  derate: [0.2, 1.6],
   vdLimit: [0.1, 20],
   endAllow: [0, 100],
   margin: [1, 2],
+  maxSizes: [0, 12],
 };
 
 function isObj(v) {
@@ -212,6 +261,31 @@ function clampNum(v, lo, hi, fallback) {
   return n < lo ? lo : n > hi ? hi : n;
 }
 
+export const PARAMS_VERSION = 3;
+
+/**
+ * 예전 형식으로 저장된 시나리오를 지금 형식으로 옮긴다. 저장했을 때와 같은 결과가 나오도록,
+ * 그 뒤에 생긴 계산 항목은 꺼 둔다.
+ *  - 버전 1: 저감계수가 다조 포설까지 포함한 값이었으므로 자동 저감을 끄고, 트렌치 공사비도 뺀다.
+ *  - 버전 2 이하: 포설·단말 공사비가 없었으므로 뺀다.
+ */
+export function migrateParams(raw) {
+  if (!raw || raw.v === PARAMS_VERSION) return raw;
+  const p = clone(raw);
+  const from = Number(p.v) || 1;
+  if (from < 2) {
+    if (isObj(p.cables)) p.cables.grouping = { ...(isObj(p.cables.grouping) ? p.cables.grouping : {}), auto: false };
+    if (isObj(p.econ)) {
+      if (p.econ.includeTrench === undefined) p.econ.includeTrench = false;
+      if (p.econ.includeStation === undefined) p.econ.includeStation = false;
+      if (p.econ.includeLoss === undefined) p.econ.includeLoss = true;
+    }
+  }
+  if (from < 3 && isObj(p.econ) && !isObj(p.econ.install)) p.econ.install = { include: false };
+  p.v = PARAMS_VERSION;
+  return p;
+}
+
 /** 빠진 값은 기본값으로 채우고, 숫자는 계산이 깨지지 않는 범위로 자른다. */
 export function normalizeParams(input) {
   const p = deepMerge(DEFAULT_PARAMS, input || {});
@@ -227,17 +301,55 @@ export function normalizeParams(input) {
       c[k] = clampNum(c[k], lo, hi, DEFAULT_PARAMS.cables[cat][k]);
     }
     c.maxParallel = Math.round(c.maxParallel);
+    c.maxSizes = Math.round(c.maxSizes);
   }
   for (const k of ['tablesPerBand', 'rowsPerBlock']) p.layout[k] = Math.round(p.layout[k]);
   for (const k of ['modulesPerString', 'stringsPerTable', 'tiers']) p.table[k] = Math.round(p.table[k]);
   p.inverter.combinerStrings = Math.round(p.inverter.combinerStrings);
   p.station.count = Math.round(p.station.count);
   if (p.inverter.maxKva < p.inverter.ratedKw) p.inverter.maxKva = p.inverter.ratedKw;
+  if (!['center', 'roadside', 'station', 'auto'].includes(p.inverter.placement)) p.inverter.placement = 'roadside';
   if (p.inverter.type === 'central' && p.inverter.placement === 'station') p.inverter.placement = 'roadside';
+  const g = p.cables.grouping;
+  g.auto = !!g.auto;
+  g.spacing = [0, 0.25, 0.5].reduce((a, b) => (Math.abs(b - g.spacing) < Math.abs(a - g.spacing) ? b : a));
+  for (const k of ['lvPerTrench', 'mvPerTrench', 'dcPerTrench']) g[k] = Math.round(g[k]);
+  // 내부망 케이블 계열은 전압 등급을 따라간다(도체 재질은 유지)
+  p.cables.mv.family = mvFamilyFor(p.cables.mv.family, p.mv.voltageKv);
+  p.v = PARAMS_VERSION;
   if (!isObj(p.station.overrides)) p.station.overrides = {};
   if (!isObj(p.cables.priceOverrides)) p.cables.priceOverrides = {};
   if (p.site.mode !== 'polygon' || !Array.isArray(p.site.polygon) || p.site.polygon.length < 3) {
     p.site.mode = 'auto';
+  }
+  const okPt = (q) => Array.isArray(q) && q.length >= 2 && Number.isFinite(Number(q[0])) && Number.isFinite(Number(q[1]));
+  p.site.holes = (Array.isArray(p.site.holes) ? p.site.holes : []).filter((h) => Array.isArray(h) && h.length >= 3 && h.every(okPt)).map((h) => h.map((q) => [Number(q[0]), Number(q[1])]));
+  p.econ.install.include = !!p.econ.install.include;
+  return p;
+}
+
+/**
+ * 내부망 전압을 바꾼다. 전압만 바꾸면 비교가 되지 않으므로 함께 맞춘다.
+ *  - 피더 1회선 한도: 개폐기 정격·케이블 허용전류가 전류로 정해지므로, 같은 전류가 되게 환산한다.
+ *  - 케이블 계열: 같은 도체 재질의 그 전압 등급 계열로. 고정 굵기·최소 굵기는 가장 가까운 굵기로.
+ * @param p 시나리오 파라미터(직접 고친다)
+ */
+export function setMvVoltage(p, kv) {
+  const to = Number(kv);
+  if (!(to > 0)) return p;
+  const from = Number(p.mv.voltageKv) > 0 ? Number(p.mv.voltageKv) : DEFAULT_PARAMS.mv.voltageKv;
+  if (Math.abs(from - to) > 1e-9 && Number(p.mv.feederMaxMva) > 0) p.mv.feederMaxMva = Math.round(((p.mv.feederMaxMva * to) / from) * 10) / 10;
+  p.mv.voltageKv = to;
+  const c = p.cables.mv;
+  const id = mvFamilyFor(c.family, to);
+  if (id !== c.family) {
+    const fam = CABLE_FAMILIES[id];
+    const sizes = fam.sizes.map((z) => z.s);
+    const near = (v) => sizes.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
+    c.family = id;
+    c.size = near(Number(c.size) || sizes[0]);
+    c.minSize = near(Number(c.minSize) || sizes[0]);
+    if (!fam.installs[c.install]) c.install = Object.keys(fam.installs)[0];
   }
   return p;
 }

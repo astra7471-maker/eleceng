@@ -1,19 +1,23 @@
 // 화면 조립과 상태 관리
 
-import { DEFAULT_PARAMS, SITE_PRESETS, clone, evaluate, familyOf, getPath, normalizeParams, runSweep, setPath, summarize } from '../engine/index.js';
-import { clear, copyText, debounce, h, num, put } from './dom.js';
+import { DEFAULT_PARAMS, PARAMS_VERSION, SITE_PRESETS, clone, evaluate, familyOf, getPath, migrateParams, mvClassOf, mvName, normalizeParams, optimizeDesign, runSweep, sensitivity, setMvVoltage, setPath, summarize } from '../engine/index.js';
+import { toDxf } from './exporters.js';
+import { parseBoundary } from './geoimport.js';
+import { clear, copyText, debounce, eok, h, num, put } from './dom.js';
 import { buildForm } from './form.js';
 import { MapView, stationName } from './mapview.js';
-import { renderBoq, renderCableDb, renderCompare, renderKpis, renderNotes, renderStations, renderSweep, renderWarnings } from './panels.js';
+import { parseNumberList, renderBoq, renderCableDb, renderCompare, renderKpis, renderNotes, renderOptimize, renderStations, renderSweep, renderWarnings } from './panels.js';
 import { SECTIONS, SERIES, SWEEP_AXES, SWEEP_SERIES } from './schema.js';
 
 // 빌드 때 정해진다: 단독 HTML 파일이면 true (파일 저장 버튼을 보여 준다)
 const STANDALONE = typeof __STANDALONE__ !== 'undefined' && __STANDALONE__;
-const STORE_KEY = 'pv-cable-planner:v1';
+const STORE_KEY = 'pv-cable-planner:v2';
+const OLD_STORE_KEY = 'pv-cable-planner:v1';
 const TABS = [
   ['boq', '물량표'],
   ['stations', '수배전반 · 피더'],
   ['compare', '시나리오 비교'],
+  ['optimize', '자동 최적화'],
   ['sweep', '스윕 분석'],
   ['cables', '케이블 DB'],
   ['notes', '계산 가정'],
@@ -22,15 +26,19 @@ const TABS = [
 let uidSeq = 0;
 const uid = () => `s${Date.now().toString(36)}${(uidSeq++).toString(36)}`;
 
+const SEED_REV = 2; // 예시 묶음의 판. 2: 33kV 내부망 예시 추가
+const SEED_33 = '예시 D · 33kV 내부망';
+
 function seedScenarios() {
-  const mk = (name, patch) => {
+  const mk = (name, patch, kv) => {
     const p = clone(DEFAULT_PARAMS);
     p.name = name;
     for (const [k, v] of Object.entries(patch)) setPath(p, k, v);
+    if (kv) setMvVoltage(p, kv);
     return { id: uid(), params: p };
   };
-  // 처음 열었을 때 비교할 거리가 보이도록 넣어 두는 예시 안
-  return [mk('예시 A · 도로변 인버터', {}), mk('예시 B · 어레이 내부 인버터', { 'inverter.placement': 'center' }), mk('예시 C · 수배전반 40대', { 'station.count': 40 })];
+  // 처음 열었을 때 비교할 거리가 보이도록 넣어 두는 예시 안. D 는 A 에서 내부망 전압만 33kV 로 바꾼 것
+  return [mk('예시 A · 도로변 인버터', {}), mk('예시 B · 어레이 내부 인버터', { 'inverter.placement': 'center' }), mk('예시 C · 인버터 위치 비용 최적', { 'inverter.placement': 'auto' }), mk(SEED_33, {}, 33)];
 }
 
 const state = {
@@ -41,9 +49,15 @@ const state = {
   open: { site: true, inverter: true, station: true, mv: true, cables: false, econ: false },
   sweep: { axis: 'stations', series: 'placement', view: 'cost', values: {} },
   compareView: 'cost',
+  opt: {
+    objective: 'total',
+    stations: '10, 12, 14, 16, 20, 25, 32',
+    maxMva: 8.7,
+    sel: { placement: ['center', 'roadside', 'auto'], collector: ['lv-al', 'lv-cu'], voltage: [22.9, 33], mvFamily: ['mv-cu', 'mv-al'], topology: [], sizing: [] },
+  },
   sel: null,
 };
-const ui = { renaming: false, armedDelete: false, armedReset: false, sweepBusy: false, sweepStatus: '', sweepResult: null, mapMode: 'select' };
+const ui = { renaming: false, armedDelete: false, armedReset: false, sweepBusy: false, sweepStatus: '', sweepResult: null, mapMode: 'select', optBusy: false, optStatus: '', optResult: null, optSens: null, optPick: null, optStop: false };
 const cache = {};
 const summaries = new Map();
 let result = null;
@@ -55,17 +69,38 @@ const miniMaps = [];
 // ── 저장 ──────────────────────────────────────────────────────────
 function load() {
   try {
-    const raw = localStorage.getItem(STORE_KEY);
+    const cur = localStorage.getItem(STORE_KEY);
+    const raw = cur || localStorage.getItem(OLD_STORE_KEY);
     if (raw) {
       const d = JSON.parse(raw);
       if (Array.isArray(d.scenarios) && d.scenarios.length) {
-        state.scenarios = d.scenarios.filter((s) => s && s.params).map((s) => ({ id: String(s.id || uid()), params: stripNormalized(s.params) }));
+        // 손대지 않은 예시는 새 기본값으로 올리고, 고친 시나리오는 저장했을 때의 계산 기준을 유지한다
+        const seedText = new Map(seedScenarios().map((sc) => [sc.params.name, JSON.stringify(sc.params)]));
+        state.scenarios = d.scenarios
+          .filter((s) => s && s.params)
+          .map((s) => {
+            const asNew = normalizeParams({ ...s.params, v: PARAMS_VERSION });
+            const untouched = cur && seedText.get(asNew.name) === JSON.stringify(asNew);
+            return { id: String(s.id || uid()), params: untouched ? asNew : stripNormalized(s.params) };
+          });
+        if (!cur) {
+          // 이전 버전에서 저장한 시나리오: 그때의 계산 기준(전체 저감계수, 트렌치 1열)을 유지한 채 가져오고,
+          // 새 기준으로 계산하는 예시를 앞에 둔다.
+          for (const sc of state.scenarios) if (!/\(이전 기준\)$/.test(sc.params.name)) sc.params.name = `${sc.params.name} (이전 기준)`.slice(0, 60);
+          state.scenarios = seedScenarios().concat(state.scenarios);
+          d.activeId = state.scenarios[0].id;
+        } else if ((Number(d.seedRev) || 1) < SEED_REV && !state.scenarios.some((sc) => mvClassOf(sc.params.mv.voltageKv).id === '33')) {
+          // 33kV 내부망이 생기기 전에 저장한 목록이면, 비교해 볼 33kV 예시를 한 번만 덧붙인다
+          const extra = seedScenarios().find((sc) => sc.params.name === SEED_33);
+          if (extra) state.scenarios.push(extra);
+        }
         state.activeId = d.activeId;
         if (TABS.some((t) => t[0] === d.tab)) state.tab = d.tab;
         Object.assign(state.layers, d.layers || {});
         Object.assign(state.open, d.open || {});
         if (d.sweep) Object.assign(state.sweep, d.sweep, { values: { ...(d.sweep.values || {}) } });
         if (d.compareView) state.compareView = d.compareView;
+        if (d.opt) Object.assign(state.opt, d.opt, { sel: { ...state.opt.sel, ...(d.opt.sel || {}) } });
       }
     }
   } catch {
@@ -76,14 +111,14 @@ function load() {
 }
 
 function stripNormalized(params) {
-  const p = normalizeParams(params);
+  const p = normalizeParams(migrateParams(params));
   p.name = typeof params.name === 'string' && params.name.trim() ? params.name.slice(0, 60) : '이름 없는 안';
   return p;
 }
 
 const persist = debounce(() => {
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify({ scenarios: state.scenarios, activeId: state.activeId, tab: state.tab, layers: state.layers, open: state.open, sweep: state.sweep, compareView: state.compareView }));
+    localStorage.setItem(STORE_KEY, JSON.stringify({ seedRev: SEED_REV, scenarios: state.scenarios, activeId: state.activeId, tab: state.tab, layers: state.layers, open: state.open, sweep: state.sweep, compareView: state.compareView, opt: state.opt }));
   } catch {
     /* 무시 */
   }
@@ -99,6 +134,7 @@ const el = {
   tools: h('div', { class: 'map-tools', id: 'map-tools' }),
   inspect: h('div', { class: 'inspect', id: 'inspect', hidden: true }),
   title: h('div', { class: 'titleblock', id: 'titleblock' }),
+  mapExport: h('div', { class: 'map-export', id: 'map-export' }),
   kpis: h('section', { class: 'kpis', id: 'kpis', 'aria-label': '핵심 수치' }),
   warnings: h('section', { class: 'warnings', id: 'warnings', hidden: true }),
   tabs: h('nav', { class: 'tabs', id: 'tabs', 'aria-label': '결과 보기' }),
@@ -113,7 +149,7 @@ function mount() {
     h(
       'header',
       { class: 'top' },
-      h('div', { class: 'brand' }, h('h1', { text: '태양광 단지 배선 비교기' }), h('p', { class: 'lede', text: '22.9kV 수배전반을 얼마나 나누는지, 인버터를 어디에 두는지, 케이블 종류와 굵기를 어떻게 잡는지에 따라 케이블 물량과 경로가 어떻게 달라지는지 비교합니다. 개념설계용이며 상세설계를 대신하지 않습니다.' })),
+      h('div', { class: 'brand' }, h('h1', { text: '태양광 단지 배선 비교기' }), h('p', { class: 'lede', text: '수배전반을 얼마나 나누는지, 내부망을 22.9kV 와 33kV 중 무엇으로 하는지, 인버터를 어디에 두는지, 케이블 종류와 굵기를 어떻게 잡는지에 따라 케이블 물량과 경로가 어떻게 달라지는지 비교합니다. 개념설계용이며 상세설계를 대신하지 않습니다.' })),
       h('details', { class: 'data', id: 'data-menu' }, h('summary', { text: '저장 · 불러오기' }), el.data),
     ),
     h('div', { class: 'scn-bar' }, el.scn),
@@ -122,7 +158,7 @@ function mount() {
       'div',
       { class: 'work' },
       h('aside', { class: 'params', 'aria-label': '설계 조건' }, h('h2', { class: 'params-h', text: '설계 조건' }), el.params),
-      h('main', { class: 'stage' }, h('section', { class: 'mapcard', 'aria-label': '배선도' }, el.tools, el.mapBox, el.inspect, el.title), el.kpis, el.warnings, el.tabs, el.panel),
+      h('main', { class: 'stage' }, h('section', { class: 'mapcard', 'aria-label': '배선도' }, el.tools, el.mapBox, el.inspect, el.title, el.mapExport), el.kpis, el.warnings, el.tabs, el.panel),
     ),
   );
 }
@@ -216,7 +252,9 @@ function addScenarioFrom(params, name) {
 // ── 입력 변경 ─────────────────────────────────────────────────────
 function setParam(path, value) {
   const p = active().params;
-  setPath(p, path, value);
+  // 내부망 전압은 피더 한도와 케이블 계열이 함께 따라가야 한다
+  if (path === 'mv.voltageKv') setMvVoltage(p, value);
+  else setPath(p, path, value);
   if (/^(site|layout|module|table|inverter)\.|^station\.(count|balanceTol)$/.test(path)) p.station.overrides = {};
   const m = /^cables\.(\w+)\.family$/.exec(path);
   if (m) {
@@ -258,6 +296,7 @@ function recompute() {
   if (state.sel && state.sel.type === 'feeder' && state.sel.id >= result.feeders.length) state.sel = null;
   renderScenarios();
   form.sync();
+  if (ui.toolsKv !== result.mvName) renderTools();
   map.setSelection(state.sel);
   map.setResult(result);
   renderInspect();
@@ -274,10 +313,11 @@ function renderTools() {
     ['zones', '구역 색', '수배전반별로 어레이를 다른 색으로'],
     ['dc', 'DC 스트링', ''],
     ['col', '집전', '인버터 → 변압기 저압 AC, 또는 접속반 → 인버터 DC 간선'],
-    ['mv', '22.9kV', ''],
+    ['mv', result ? result.mvName : '내부망', '수배전반과 변전소를 잇는 내부망(집전선로)'],
     ['devices', '기기', '인버터·접속반'],
     ['labels', '이름', ''],
   ];
+  ui.toolsKv = result ? result.mvName : '';
   const chips = layerDefs.map(([key, label, title]) => {
     const b = h('button', { type: 'button', class: `chip${state.layers[key] ? ' on' : ''}`, 'aria-pressed': state.layers[key] ? 'true' : 'false', title: title || label }, ['dc', 'col', 'mv'].includes(key) ? h('i', { class: 'ln', style: { background: `var(${SERIES[key].color})` } }) : null, label);
     b.addEventListener('click', () => {
@@ -305,7 +345,14 @@ function renderTools() {
       zoom('+', '확대', () => ((map.userMoved = true), map.zoomBy(1.4))),
       zoom('맞춤', '부지 전체 보기', () => ((map.userMoved = false), map.fit())),
     ),
-    ui.mapMode === 'site' ? h('p', { class: 'tool-hint', text: '네모(꼭짓점)를 끌어 옮기고, 변 가운데 동그라미를 끌면 꼭짓점이 추가됩니다. 꼭짓점 위에서 Delete 키를 누르면 지워집니다.' }) : null,
+    ui.mapMode === 'site'
+      ? h(
+          'p',
+          { class: 'tool-hint' },
+          h('button', { type: 'button', class: 'btn small', id: 'hole-add', text: '제외 구역 추가', onClick: addHole }),
+          ' 네모(꼭짓점)를 끌어 옮기고, 변 가운데 동그라미를 끌면 꼭짓점이 추가됩니다. 제외 구역은 안쪽을 끌어 옮깁니다. 꼭짓점이나 제외 구역 위에서 Delete 키를 누르면 지워집니다.',
+        )
+      : null,
   );
 }
 
@@ -364,7 +411,7 @@ function renderTitle() {
   const cell = (label, value) => h('div', { class: 'tb-cell' }, h('span', { class: 'tb-l', text: label }), h('span', { class: 'tb-v', text: value }));
   const key = (cls, label, color) => h('span', { class: 'lg' }, h('i', { class: cls, style: color ? { background: `var(${color})` } : null }), label);
   put(el.title, 
-    h('div', { class: 'tb-legend', 'aria-label': '범례' }, key('ln', 'DC 스트링', '--s-dc'), key('ln', colLabel, '--s-col'), key('ln thick', '22.9kV', '--s-mv'), key('mk st', '수배전반'), key('mk ss', '변전소(연계점)'), r.atStation ? null : key('mk dv', r.collector === 'dcMain' ? '접속반' : '인버터')),
+    h('div', { class: 'tb-legend', 'aria-label': '범례' }, key('ln', 'DC 스트링', '--s-dc'), key('ln', colLabel, '--s-col'), key('ln thick', r.mvName, '--s-mv'), key('mk st', '수배전반'), key('mk ss', '변전소(연계점)'), r.atStation ? null : key('mk dv', r.collector === 'dcMain' ? '접속반' : '인버터')),
     h(
       'div',
       { class: 'tb-cells' },
@@ -372,9 +419,31 @@ function renderTitle() {
       cell('용량', `DC ${num(r.totals.dcKwp / 1000, 1)} MWp · AC ${num(r.totals.acKw / 1000, 1)} MW`),
       cell('부지', `${num(r.totals.areaHa, 1)} ha · 구조물 ${num(r.totals.nTables)} · 스트링 ${num(r.totals.nStrings)}`),
       cell(r.collector === 'dcMain' ? '접속반' : '인버터', r.collector === 'dcMain' ? `${num(r.totals.nDevices)}대 × 스트링 ${num(r.stringsPerDevice)}` : `${num(p.inverter.ratedKw)} kW × ${num(r.totals.nDevices)}대`),
-      cell('수배전반', `${num(r.totals.nStations)}대 × ${num(r.totals.stationKva / 1000, 2)} MVA · 피더 ${num(r.totals.nFeeders)}회선`),
+      cell('수배전반 · 내부망', `${num(r.totals.nStations)}대 × ${num(r.totals.stationKva / 1000, 2)} MVA · ${r.mvName} 피더 ${num(r.totals.nFeeders)}회선`),
     ),
   );
+}
+
+/** 배선도를 CAD 로 넘기기 위한 DXF 내보내기 */
+function renderMapExport() {
+  const status = h('span', { class: 'status', role: 'status' });
+  const name = () => `${(active().params.name || 'pv-cable').replace(/[\\/:*?"<>|]/g, '_')}.dxf`;
+  const out = [];
+  if (STANDALONE) {
+    const save = h('button', { type: 'button', class: 'btn small', id: 'dxf-save', text: 'DXF 저장' });
+    save.addEventListener('click', () => {
+      download(name(), toDxf(result, true), 'application/dxf');
+      status.textContent = '구조물·DC 스트링까지 포함한 DXF 를 저장했습니다 (단위 m).';
+    });
+    out.push(save);
+  }
+  const copy = h('button', { type: 'button', class: 'btn small', id: 'dxf-copy', text: 'DXF 복사 (경로만)' });
+  copy.addEventListener('click', async () => {
+    const text = toDxf(result, false);
+    status.textContent = (await copyText(text)) ? '부지·도로·집전·내부망·기기 위치를 DXF 텍스트로 복사했습니다. 메모장에 붙여 .dxf 로 저장하면 CAD 에서 열립니다.' : '복사하지 못했습니다. 브라우저가 클립보드 쓰기를 막고 있습니다.';
+  });
+  out.push(copy);
+  put(el.mapExport, h('span', { class: 'tb-l', text: 'CAD 로 내보내기' }), out, status);
 }
 
 // ── 결과 탭 ───────────────────────────────────────────────────────
@@ -452,6 +521,37 @@ const panelUi = {
   get sweepResult() {
     return ui.sweepResult;
   },
+  get optBusy() {
+    return ui.optBusy;
+  },
+  get optStatus() {
+    return ui.optStatus;
+  },
+  get optResult() {
+    return ui.optResult;
+  },
+  get optSens() {
+    return ui.optSens;
+  },
+  get optPick() {
+    return ui.optPick;
+  },
+  baseParams: () => active().params,
+  setOpt(patch, quiet) {
+    Object.assign(state.opt, patch);
+    if (!quiet) renderTab();
+    persist();
+  },
+  runOptimize: doOptimize,
+  stopOptimize() {
+    ui.optStop = true;
+  },
+  pickRun(i) {
+    ui.optPick = i;
+    renderTab();
+    const card = document.getElementById('opt-best');
+    if (card) card.scrollIntoView({ block: 'nearest' });
+  },
   exportButtons,
   select,
   activate,
@@ -501,7 +601,8 @@ function renderTab() {
       }),
       panelUi,
     );
-  } else if (tab === 'sweep') renderSweep(el.panel, panelUi);
+  } else if (tab === 'optimize') renderOptimize(el.panel, panelUi);
+  else if (tab === 'sweep') renderSweep(el.panel, panelUi);
   else if (tab === 'cables') renderCableDb(el.panel, result, panelUi);
   else renderNotes(el.panel);
   if (focusId) {
@@ -531,14 +632,55 @@ function ensureSummaries() {
   }, 0);
 }
 
-function parseValues(text) {
-  const out = [];
-  for (const t of String(text).split(/[\s,;]+/)) {
-    if (!t) continue;
-    const v = Number(t);
-    if (Number.isFinite(v) && v > 0 && !out.includes(v)) out.push(v);
+const parseValues = (text) => parseNumberList(text, 24);
+
+async function doOptimize() {
+  if (ui.optBusy) return;
+  const o = state.opt;
+  const base = clone(active().params);
+  const selection = {};
+  const stations = parseNumberList(o.stations, 40).map((v) => Math.round(v));
+  if (stations.length) selection.stations = Array.from(new Set(stations));
+  for (const [id, vals] of Object.entries(o.sel)) {
+    let list = vals || [];
+    if (id === 'placement' && base.inverter.type === 'central') list = list.filter((v) => v !== 'station');
+    if (list.length) selection[id] = list;
   }
-  return out.sort((a, b) => a - b).slice(0, 24);
+  if (!Object.keys(selection).length) {
+    ui.optStatus = '바꿔 볼 선택지를 하나 이상 고르세요.';
+    renderTab();
+    return;
+  }
+  ui.optBusy = true;
+  ui.optStop = false;
+  ui.optStatus = '계산을 시작합니다…';
+  renderTab();
+  const tick = () => new Promise((res) => setTimeout(res, 0));
+  await tick();
+  const t0 = performance.now();
+  let last = t0;
+  try {
+    const res = await optimizeDesign(base, selection, { objective: o.objective, maxStationMva: o.maxMva }, cache, async (done, total) => {
+      if (ui.optStop) return false;
+      const now = performance.now();
+      if (now - last > 70) {
+        last = now;
+        const el2 = document.getElementById('opt-status');
+        if (el2) el2.textContent = `${done} / ${total} 조합 계산 중…`;
+        await tick();
+      }
+      return true;
+    });
+    ui.optResult = res;
+    // 단가 가정이 바뀌면 1위가 뒤집히는 지점
+    ui.optSens = sensitivity(res, normalizeParams(base).econ);
+    ui.optPick = null;
+    ui.optStatus = `${res.runs.length}개 조합을 ${((performance.now() - t0) / 1000).toFixed(1)}초에 계산 · 기준: ${base.name}${res.stopped ? ' · 중간에 멈춤' : ''}`;
+  } catch (err) {
+    ui.optStatus = `최적화를 하지 못했습니다: ${err && err.message ? err.message : err}`;
+  }
+  ui.optBusy = false;
+  if (state.tab === 'optimize') renderTab();
 }
 
 async function doSweep() {
@@ -561,7 +703,7 @@ async function doSweep() {
   const tick = () => new Promise((res) => setTimeout(res, 0));
   await tick();
   try {
-    const res = await runSweep(base, { path: axis.path, apply: axis.apply, values }, useSeries ? { path: series.path, values: series.values } : null, cache, async (done) => {
+    const res = await runSweep(base, { path: axis.path, apply: axis.apply, values }, useSeries ? { path: series.path, apply: series.apply, values: series.values } : null, cache, async (done) => {
       const s = document.getElementById('sweep-status');
       if (s) s.textContent = `${done} / ${total}`;
       await tick();
@@ -570,8 +712,8 @@ async function doSweep() {
       ...res,
       axisId: axis.id,
       seriesId: series.id,
-      currentX: axis.id === 'inverterKw' ? base.inverter.ratedKw : getPath(base, axis.path.split('|')[0]),
-      currentS: useSeries ? getPath(base, series.path.split('|')[0]) : null,
+      currentX: axis.current ? axis.current(base) : getPath(base, axis.path.split('|')[0]),
+      currentS: useSeries ? (series.current ? series.current(base) : getPath(base, series.path.split('|')[0])) : null,
     };
     ui.sweepStatus = `${total}개 조합 계산 완료 · 기준: ${base.name}`;
   } catch (err) {
@@ -584,11 +726,12 @@ async function doSweep() {
 // ── 입력 패널의 특수 항목 ─────────────────────────────────────────
 function siteShapeControl() {
   const sel = h('select', { id: 'f-site-shape' }, h('option', { value: 'auto', text: '자동 직사각형 (용량에 맞춤)' }), Object.entries(SITE_PRESETS).map(([k, v]) => h('option', { value: k, text: `예시 부지 · ${v.label}` })), h('option', { value: 'custom', text: '직접 그리기 · 좌표 입력' }));
-  const coords = h('textarea', { id: 'f-site-coords', rows: '6', spellcheck: 'false', 'aria-label': '부지 경계 좌표' });
+  const coords = h('textarea', { id: 'f-site-coords', rows: '6', spellcheck: 'false', 'aria-label': '부지 경계 좌표', placeholder: '한 줄에 x, y (m)\n또는 위도, 경도\n또는 KML · GeoJSON 내용을 붙여넣기' });
+  const fileIn = h('input', { type: 'file', id: 'f-site-file', accept: '.kml,.json,.geojson,.txt,.csv', 'aria-label': '부지 경계 파일 열기' });
   const msg = h('p', { class: 'f-msg', role: 'status' });
-  const applyBtn = h('button', { type: 'button', class: 'btn small', text: '좌표 적용' });
+  const applyBtn = h('button', { type: 'button', class: 'btn small', text: '적용' });
   const fitBtn = h('button', { type: 'button', class: 'btn small', text: '목표 용량에 맞게 크기 조절' });
-  const box = h('details', { class: 'coords', id: 'site-coords-box' }, h('summary', { text: '경계 좌표 (m, 한 줄에 x, y)' }), coords, h('div', { class: 'row' }, applyBtn, fitBtn), msg);
+  const box = h('details', { class: 'coords', id: 'site-coords-box' }, h('summary', { text: '경계 좌표 · KML · GeoJSON 불러오기' }), coords, h('div', { class: 'row' }, applyBtn, fitBtn), h('label', { class: 'file', for: 'f-site-file' }, 'KML · GeoJSON · 좌표 파일', fileIn), msg);
   const hint = h('p', { class: 'f-readout', text: '배선도 위 ‘부지 편집’을 켜면 꼭짓점을 끌어서 모양을 고칠 수 있습니다.' });
 
   const setSite = (patch) => {
@@ -600,41 +743,51 @@ function siteShapeControl() {
   };
   sel.addEventListener('change', () => {
     if (sel.value === 'auto') setSite({ mode: 'auto', preset: '' });
-    else if (SITE_PRESETS[sel.value]) setSite({ mode: 'polygon', preset: sel.value, polygon: clone(SITE_PRESETS[sel.value].polygon) });
-    else setSite({ mode: 'polygon', preset: 'custom', polygon: result ? result.site.poly.map((q) => [Math.round(q[0]), Math.round(q[1])]) : clone(SITE_PRESETS.lshape.polygon) });
+    else if (SITE_PRESETS[sel.value]) setSite({ mode: 'polygon', preset: sel.value, polygon: clone(SITE_PRESETS[sel.value].polygon), holes: [] });
+    else {
+      setSite({ mode: 'polygon', preset: 'custom', polygon: result ? result.site.poly.map((q) => [Math.round(q[0]), Math.round(q[1])]) : clone(SITE_PRESETS.lshape.polygon) });
+      box.open = true;
+    }
   });
-  applyBtn.addEventListener('click', () => {
-    const pts = [];
-    for (const line of coords.value.split('\n')) {
-      const m = line.trim().match(/^(-?\d+(?:\.\d+)?)[\s,;]+(-?\d+(?:\.\d+)?)$/);
-      if (m) pts.push([Number(m[1]), Number(m[2])]);
-      else if (line.trim()) {
-        msg.textContent = `읽을 수 없는 줄이 있습니다: “${line.trim().slice(0, 30)}”. 한 줄에 x, y 두 숫자를 적어 주세요.`;
-        return;
-      }
+  const applyText = (text) => {
+    try {
+      const { poly, holes, info } = parseBoundary(text);
+      setSite({ mode: 'polygon', preset: 'custom', polygon: poly, holes });
+      msg.textContent = `불러왔습니다: ${info}`;
+    } catch (err) {
+      msg.textContent = err.message;
     }
-    if (pts.length < 3) {
-      msg.textContent = '꼭짓점이 세 개 이상 필요합니다.';
-      return;
-    }
-    setSite({ mode: 'polygon', preset: 'custom', polygon: pts });
-    msg.textContent = `꼭짓점 ${pts.length}개를 적용했습니다.`;
+  };
+  applyBtn.addEventListener('click', () => applyText(coords.value));
+  fileIn.addEventListener('change', () => {
+    const f = fileIn.files && fileIn.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => applyText(String(reader.result));
+    reader.onerror = () => {
+      msg.textContent = '파일을 읽지 못했습니다.';
+    };
+    reader.readAsText(f);
+    fileIn.value = '';
   });
   fitBtn.addEventListener('click', () => {
     const p = active().params;
     let poly = (p.site.polygon || result.site.poly).map((q) => [q[0], q[1]]);
+    let holes = (p.site.holes || []).map((hole) => hole.map((q) => [q[0], q[1]]));
     for (let k = 0; k < 4; k++) {
       const trial = clone(p);
-      Object.assign(trial.site, { mode: 'polygon', polygon: poly, capToTarget: false });
+      Object.assign(trial.site, { mode: 'polygon', polygon: poly, holes, capToTarget: false });
       const r = evaluate(trial, cache);
       const ratio = (r.totals.targetKwp * 1.03) / Math.max(1, r.totals.fitKwp);
       if (Math.abs(ratio - 1) < 0.012) break;
       const f = Math.sqrt(ratio);
       poly = poly.map(([x, y]) => [x * f, y * f]);
+      holes = holes.map((hole) => hole.map(([x, y]) => [x * f, y * f]));
     }
     const minX = Math.min(...poly.map((q) => q[0]));
     const minY = Math.min(...poly.map((q) => q[1]));
-    setSite({ mode: 'polygon', preset: 'custom', polygon: poly.map(([x, y]) => [Math.round(x - minX), Math.round(y - minY)]) });
+    const shift = (ring) => ring.map(([x, y]) => [Math.round(x - minX), Math.round(y - minY)]);
+    setSite({ mode: 'polygon', preset: 'custom', polygon: shift(poly), holes: holes.map(shift) });
     msg.textContent = '목표 용량이 조금 남게 들어가도록 부지 크기를 맞췄습니다.';
   });
 
@@ -653,6 +806,70 @@ function siteShapeControl() {
   };
 }
 
+/** 배선도 가운데에 네모난 제외 구역을 하나 만든다(만든 뒤 끌어서 모양과 위치를 고친다). */
+function addHole() {
+  if (!result) return;
+  const p = active().params;
+  const bb = result.site.bbox;
+  const [cx, cy] = map.world(map.canvas.clientWidth / 2, map.canvas.clientHeight / 2);
+  const w = Math.max(30, (bb.maxX - bb.minX) * 0.08);
+  const hgt = Math.max(30, (bb.maxY - bb.minY) * 0.1);
+  const x = Math.min(bb.maxX - w - 10, Math.max(bb.minX + 10, cx - w / 2));
+  const y = Math.min(bb.maxY - hgt - 10, Math.max(bb.minY + 10, cy - hgt / 2));
+  const hole = [
+    [Math.round(x), Math.round(y)],
+    [Math.round(x + w), Math.round(y)],
+    [Math.round(x + w), Math.round(y + hgt)],
+    [Math.round(x), Math.round(y + hgt)],
+  ];
+  Object.assign(p.site, {
+    mode: 'polygon',
+    preset: p.site.mode === 'polygon' ? p.site.preset : 'custom',
+    polygon: p.site.mode === 'polygon' && p.site.polygon ? p.site.polygon : result.site.poly.map((q) => [Math.round(q[0]), Math.round(q[1])]),
+    holes: (p.site.mode === 'polygon' ? p.site.holes || [] : []).concat([hole]),
+  });
+  p.station.overrides = {};
+  recompute();
+}
+
+function siteHolesControl() {
+  const text = h('span');
+  const addBtn = h('button', { type: 'button', class: 'btn small', text: '제외 구역 추가' });
+  const clearBtn = h('button', { type: 'button', class: 'btn small', text: '모두 지우기' });
+  addBtn.addEventListener('click', () => {
+    addHole();
+    if (ui.mapMode !== 'site') {
+      ui.mapMode = 'site';
+      map.setMode('site');
+      renderTools();
+    }
+  });
+  clearBtn.addEventListener('click', () => {
+    active().params.site.holes = [];
+    recompute();
+  });
+  const wrap = h('div', { class: 'f-readout hole-row' }, text, addBtn, clearBtn);
+  return {
+    el: wrap,
+    sync() {
+      const p = active().params;
+      const holes = p.site.mode === 'polygon' ? p.site.holes || [] : [];
+      const area = result && result.site.holes ? result.site.holes.reduce((sum, hole) => sum + Math.abs(ringArea(hole)), 0) / 1e4 : 0;
+      text.textContent = holes.length ? `제외 구역 ${holes.length}곳 · ${num(area, 2)} ha (저수지·철탑·건물 등)` : '저수지·철탑·건물처럼 비워 둘 곳이 있으면';
+      clearBtn.hidden = holes.length === 0;
+    },
+  };
+}
+
+function ringArea(ring) {
+  let a = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const q = ring[(i + 1) % ring.length];
+    a += ring[i][0] * q[1] - q[0] * ring[i][1];
+  }
+  return a / 2;
+}
+
 function stationOverridesControl() {
   const text = h('span');
   const btn = h('button', { type: 'button', class: 'btn small', text: '자동 위치로 되돌리기' });
@@ -667,6 +884,78 @@ function stationOverridesControl() {
       const n = Object.keys(active().params.station.overrides || {}).length;
       text.textContent = n ? `수동으로 옮긴 수배전반 ${n}곳.` : '배선도에서 수배전반(■)을 끌어 옮기면 그 위치로 다시 계산합니다.';
       btn.hidden = n === 0;
+    },
+  };
+}
+
+/**
+ * 지금 시나리오에서 내부망 전압만 바꾼 안을 뒤에서 계산해, 무엇이 얼마나 달라지는지 보여 준다.
+ * 22.9kV 와 33kV 의 득실은 케이블·손실 절감과 설비 할증의 차이이므로, 손익분기 할증도 함께 적는다.
+ */
+function mvVoltageControl() {
+  const box = h('div', { class: 'f-cmp', id: 'mv-volt-note', role: 'status' });
+  let timer = 0;
+  let alt = null; // { key, summary }
+  const eokSigned = (v) => `${v > 0 ? '+' : v < 0 ? '−' : '±'}${num(Math.abs(eok(v)), 1)}`;
+  const paint = () => {
+    const sc = active();
+    const cur = summaries.get(sc.id);
+    if (!alt || !cur || !cur.summary || alt.key !== cur.key) return;
+    const a = cur.summary; // 지금 전압
+    const b = alt.summary; // 다른 전압
+    const s33 = mvClassOf(a.mvKv).id === '33' ? a : b;
+    const s22 = s33 === a ? b : a;
+    const e = sc.params.econ;
+    const row = (label, x, y, unit = '억원') => {
+      const d = y - x;
+      return h('li', null, h('span', { class: 'k', text: label }), h('span', { class: 'v', text: unit === '억원' ? `${num(eok(x), 1)} → ${num(eok(y), 1)} 억원` : `${num(x)} → ${num(y)} ${unit}` }), unit === '억원' ? h('span', { class: `d${Math.abs(eok(d)) < 0.05 ? '' : d < 0 ? ' dn' : ' up'}`, text: eokSigned(d) }) : h('span', { class: 'd' }));
+    };
+    const dTotal = b.costTotal - a.costTotal;
+    const rows = [row('내부망 케이블', a.costMv, b.costMv)];
+    if (e.install.include || e.includeTrench) rows.push(row('포설·단말·트렌치', a.costInstall + a.costTrench, b.costInstall + b.costTrench));
+    if (e.includeStation) rows.push(row('수배전반 설비', a.costStation, b.costStation));
+    if (e.includeLoss) rows.push(row('손실 현재가치', a.costLossInc, b.costLossInc));
+    rows.push(row('피더', a.nFeeders, b.nFeeders, '회선'));
+    let even = null;
+    if (e.includeStation) {
+      // 할증을 뺀 33kV 안이 22.9kV 안보다 싼 만큼이 33kV 설비에 더 쓸 수 있는 돈이다
+      const base33 = s33.costStation - s33.costStationPremium;
+      const room = s22.costTotal - (s33.costTotal - s33.costStationPremium);
+      const pct = base33 > 0 ? (room / base33) * 100 : NaN;
+      const per = room / Math.max(1, s33.nStations);
+      if (Number.isFinite(pct)) even = pct > 0 ? `33kV 설비 할증이 ${num(pct, 1)}% 아래면(수배전반 1대당 약 ${num(Math.round(per / 1e5) * 10)}만원 이하) 33kV 가 유리합니다. 지금 가정은 ${num(e.equip33Pct, 1)}%.` : '설비 할증이 없어도 22.9kV 가 유리합니다.';
+    }
+    put(
+      box,
+      h('p', { class: 'f-cmp-h' }, h('strong', { text: `${mvName(b.mvKv)} 로 바꾸면 ` }), `총비용 ${num(eok(b.costTotal), 1)} 억원 `, h('span', { class: `d${Math.abs(eok(dTotal)) < 0.05 ? '' : dTotal < 0 ? ' dn' : ' up'}`, text: `(${eokSigned(dTotal)})` })),
+      h('ul', null, rows),
+      even ? h('p', { class: 'f-cmp-n', text: even }) : null,
+      b.errors ? h('p', { class: 'f-cmp-n', text: `${mvName(b.mvKv)} 안에는 굵기를 정하지 못한 회로가 있습니다.` }) : null,
+    );
+  };
+  return {
+    el: box,
+    sync() {
+      const sc = active();
+      const key = JSON.stringify(sc.params);
+      if (alt && alt.key === key) return paint();
+      clearTimeout(timer);
+      if (!box.firstChild) box.textContent = '다른 전압과 비교하는 중…';
+      box.classList.add('stale');
+      timer = setTimeout(() => {
+        const now = active();
+        if (JSON.stringify(now.params) !== key) return;
+        try {
+          const p = clone(now.params);
+          setMvVoltage(p, mvClassOf(p.mv.voltageKv).id === '33' ? 22.9 : 33);
+          alt = { key, summary: summarize(evaluate(p, cache)) };
+          box.classList.remove('stale');
+          paint();
+        } catch {
+          alt = null;
+          box.textContent = '';
+        }
+      }, 260);
     },
   };
 }
@@ -757,9 +1046,9 @@ function start() {
       active().params.mv.substation = { preset: 'custom', x: Math.round(x), y: Math.round(y) };
       recompute();
     },
-    editSite(poly, done) {
+    editSite(poly, holes, done) {
       const p = active().params;
-      Object.assign(p.site, { mode: 'polygon', preset: 'custom', polygon: poly });
+      Object.assign(p.site, { mode: 'polygon', preset: 'custom', polygon: poly, holes });
       p.station.overrides = {};
       if (done || (result && result.ms < 90)) recompute();
     },
@@ -769,7 +1058,7 @@ function start() {
     params: () => active().params,
     result: () => result,
     set: setParam,
-    custom: { siteShape: siteShapeControl, stationOverrides: stationOverridesControl },
+    custom: { siteShape: siteShapeControl, siteHoles: siteHolesControl, stationOverrides: stationOverridesControl, mvVoltageNote: mvVoltageControl },
     isOpen: (id) => !!state.open[id],
     setOpen: (id, open) => {
       state.open[id] = open;
@@ -779,6 +1068,7 @@ function start() {
   renderTools();
   renderTabs();
   renderData();
+  renderMapExport();
   recompute();
 
   const onTheme = () => {
@@ -810,6 +1100,8 @@ function start() {
 start();
 
 // 자동 점검 스크립트(scripts/smoke.mjs)가 화면 좌표를 계산할 때 쓴다.
+window.__pvOpt = () => ui.optResult;
+window.__pvDxf = (full) => toDxf(result, full);
 window.__pv = {
   state,
   get map() {

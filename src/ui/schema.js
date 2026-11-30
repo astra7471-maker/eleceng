@@ -1,10 +1,13 @@
 // 입력 패널 정의. 각 항목의 path 는 시나리오 파라미터의 경로다.
 
-import { CABLE_FAMILIES, familiesFor, familyOf } from '../engine/index.js';
+import { CABLE_FAMILIES, MV_CLASSES, familiesFor, familyOf, mvClassOf, mvName, setMvVoltage } from '../engine/index.js';
 import { num } from './dom.js';
 
 const isCentral = (p) => p.inverter.type === 'central';
 const atStation = (p) => !isCentral(p) && p.inverter.placement === 'station';
+const kvOf = (p) => mvName(p.mv.voltageKv);
+const is33 = (p) => mvClassOf(p.mv.voltageKv).id === '33';
+const feederAmps = (p) => (p.mv.feederMaxMva * 1000) / (Math.sqrt(3) * p.mv.voltageKv);
 
 const MODE_OPTIONS = [
   { v: 'min', label: '최소 굵기' },
@@ -13,7 +16,8 @@ const MODE_OPTIONS = [
 ];
 
 function familyOptions(cat) {
-  return () => familiesFor(cat).map((f) => ({ v: f.id, label: f.label }));
+  // 내부망 케이블은 고른 전압 등급의 계열만 보여 준다
+  return (p) => familiesFor(cat, cat === 'mv' ? p.mv.voltageKv : null).map((f) => ({ v: f.id, label: f.label }));
 }
 function sizeOptions(cat) {
   return (p) => familyOf(p.cables[cat].family, cat).sizes.map((z) => ({ v: z.s, label: `${z.s}㎟` }));
@@ -36,10 +40,20 @@ function cableFields(cat, title, show, extra = []) {
     { path: `${k}.size`, label: '굵기', type: 'select', numeric: true, options: sizeOptions(cat), show: on((p) => p.cables[cat].mode === 'fixed') },
     { path: `${k}.minSize`, label: '최소 굵기', type: 'select', numeric: true, options: sizeOptions(cat), show: on((p) => p.cables[cat].mode !== 'fixed') },
     { path: `${k}.vdLimit`, label: '전압강하 한도', unit: '%', step: 0.1, show },
-    { path: `${k}.derate`, label: '허용전류 저감계수', step: 0.05, show, hint: '다조 포설·지중 온도·토양 열저항 보정을 한꺼번에 곱하는 값입니다.' },
+    {
+      path: `${k}.derate`,
+      label: (p) => (p.cables.grouping.auto && cat !== 'dcString' ? '온도·토양 보정계수' : '허용전류 저감계수'),
+      step: 0.05,
+      show,
+      hint:
+        cat === 'dcString'
+          ? '다발 포설·주위 온도 보정을 한꺼번에 곱하는 값입니다.'
+          : '트렌치 회선 수에 따른 저감을 자동 계산할 때는 지중 온도와 토양 열저항 보정만 넣습니다(다조 저감은 따로 곱해집니다). 저압 기준표는 20℃·2.5 K·m/W 조건이라 국내 통상 조건(25℃, 1.0~1.5 K·m/W)에서는 1.05~1.13, 내부망(22.9kV·33kV) 기준표는 이미 25℃·1.0 K·m/W 조건이라 1.0 입니다. 자동 계산을 끄면 다조 저감까지 포함한 전체 계수를 넣습니다.',
+    },
     { path: `${k}.install`, label: '포설 방식', type: 'select', options: installOptions(cat), show, adv: true },
     { path: `${k}.maxParallel`, label: '최대 병렬 조수', unit: '조', step: 1, show: on(() => cat !== 'dcString'), adv: true },
     { path: `${k}.endAllow`, label: '단말 여유', unit: 'm', step: 1, show, adv: true, hint: '회로 한쪽 방향마다 더하는 길이(입상·단말 처리).' },
+    { path: `${k}.maxSizes`, label: '굵기 종류 수 제한 (0 = 없음)', unit: '종', step: 1, show, adv: true, hint: '자재·시공을 표준화하려고 쓰는 굵기의 가짓수를 제한합니다. 회로별 필요 굵기를 구한 뒤, 케이블비가 가장 덜 늘어나는 굵기 조합을 남기고 나머지 회로는 한 단계 위 굵기로 올립니다.' },
     ...extra.map((f) => ({ ...f, show: on(f.show) })),
   ];
 }
@@ -51,6 +65,7 @@ export const SECTIONS = [
     summary: (p, r) => `${num(r.totals.dcKwp / 1000, 1)} MWp · ${num(r.totals.areaHa, 0)} ha`,
     fields: [
       { type: 'custom', id: 'siteShape' },
+      { type: 'custom', id: 'siteHoles' },
       { path: 'site.aspect', label: '부지 가로세로비', step: 0.1, show: (p) => p.site.mode !== 'polygon', hint: '동서 길이 ÷ 남북 길이' },
       { path: 'site.capToTarget', label: '목표 용량까지만 배치', type: 'check', show: (p) => p.site.mode === 'polygon' },
       { path: 'layout.dcMWp', label: 'DC 용량', unit: 'MWp', step: 5 },
@@ -88,9 +103,14 @@ export const SECTIONS = [
         type: 'seg',
         options: (p) =>
           isCentral(p)
-            ? [{ v: 'center', label: '어레이 내부' }, { v: 'roadside', label: '도로변' }]
-            : [{ v: 'center', label: '어레이 내부' }, { v: 'roadside', label: '도로변' }, { v: 'station', label: '수배전반 옆' }],
-        hint: '어레이 내부: 묶음 중심의 구조물에 설치. 도로변: 남북 도로 옆 행 끝에 설치. 수배전반 옆: 인버터를 변압기 옆에 모으고 DC 스트링을 거기까지 끌어옴.',
+            ? [{ v: 'center', label: '어레이 내부' }, { v: 'roadside', label: '도로변' }, { v: 'auto', label: '비용 최적' }]
+            : [{ v: 'center', label: '어레이 내부' }, { v: 'roadside', label: '도로변' }, { v: 'auto', label: '비용 최적' }, { v: 'station', label: '수배전반 옆' }],
+        hint: '어레이 내부: 묶음 중심의 구조물에 설치. 도로변: 남북 도로 옆 행 끝에 설치. 비용 최적: 기기마다 묶음 중심과 도로 사이에서 DC 스트링 비용과 집전 케이블·트렌치 비용의 합이 가장 작은 자리를 고름. 수배전반 옆: 인버터를 변압기 옆에 모으고 DC 스트링을 거기까지 끌어옴.',
+      },
+      {
+        type: 'readout',
+        show: (p) => p.inverter.placement === 'auto',
+        text: (p, r) => `${num(r.totals.nDevices)}대 중 ${num(r.totals.onRoadDevices)}대가 도로변, 나머지는 어레이 안쪽. 기준 단가: DC 스트링 ${num(r.unit ? r.unit.dcPerM : 0)} 원/m·회로, 집전 ${num(r.unit ? r.unit.colPerM : 0)} 원/m (‘단가 · 손실’에서 총비용에 넣은 항목 기준)`,
       },
       { path: 'inverter.ratedKw', label: '정격 출력', unit: 'kW', step: 5, show: (p) => !isCentral(p) },
       { path: 'inverter.maxKva', label: '최대 피상전력', unit: 'kVA', step: 1, show: (p) => !isCentral(p), hint: '저압 케이블 전류 계산에 쓰는 값입니다.' },
@@ -108,7 +128,7 @@ export const SECTIONS = [
   },
   {
     id: 'station',
-    title: '22.9kV 수배전반',
+    title: (p) => `${kvOf(p)} 수배전반`,
     summary: (p, r) => `${num(r.totals.nStations)}대 × ${num(r.totals.stationKva / 1000, 2)} MVA`,
     fields: [
       { path: 'station.count', label: '수배전반(변압기) 수', unit: '대', step: 1, range: [1, 80] },
@@ -120,11 +140,25 @@ export const SECTIONS = [
   },
   {
     id: 'mv',
-    title: '22.9kV 집전선로',
-    summary: (p, r) => `${{ radial: '방사형', chain: '직렬', loop: '루프' }[p.mv.topology]} · 피더 ${num(r.totals.nFeeders)}`,
+    title: '내부망 (집전선로)',
+    summary: (p, r) => `${kvOf(p)} · ${{ radial: '방사형', chain: '직렬', loop: '루프' }[p.mv.topology]} · 피더 ${num(r.totals.nFeeders)}`,
     fields: [
+      {
+        path: 'mv.voltageKv',
+        label: '내부망 전압',
+        type: 'seg',
+        // 예전에 다른 전압을 직접 넣어 둔 시나리오면 그 값도 고를 수 있게 남긴다
+        options: (p) => {
+          const opts = MV_CLASSES.map((c) => ({ v: c.kv, label: c.label }));
+          if (!opts.some((o) => o.v === p.mv.voltageKv)) opts.push({ v: p.mv.voltageKv, label: kvOf(p) });
+          return opts;
+        },
+        hint: '수배전반(변압기)과 변전소를 잇는 집전선로의 전압. 33kV 로 바꾸면 케이블이 IEC 60502-2 18/30(36)kV 계열로 바뀌고, 피더 1회선 한도는 같은 전류가 되도록 환산되며, 수배전반 설비비와 종단접속비에 33kV 할증이 붙습니다.',
+      },
+      { type: 'custom', id: 'mvVoltageNote' },
       { path: 'mv.topology', label: '구성', type: 'seg', options: [{ v: 'radial', label: '방사형' }, { v: 'chain', label: '직렬' }, { v: 'loop', label: '루프' }], hint: '방사형: 수배전반마다 변전소까지 단독 회선. 직렬: 피더 한도 안에서 수배전반을 차례로 연결. 루프: 직렬로 이은 끝을 변전소로 되돌려 양쪽에서 공급.' },
-      { path: 'mv.feederMaxMva', label: '피더 1회선 한도', unit: 'MVA', step: 1 },
+      { path: 'mv.feederMaxMva', label: '피더 1회선 한도', unit: 'MVA', step: 1, hint: '피더 한 회선에 물리는 수배전반 용량 합의 상한. 개폐기 정격과 케이블 허용전류로 정해지는 값이라, 내부망 전압을 바꾸면 같은 전류가 되도록 자동 환산됩니다(22.9kV 15 MVA = 33kV 21.6 MVA).' },
+      { type: 'readout', text: (p) => `${kvOf(p)} 에서 ${num(p.mv.feederMaxMva, 1)} MVA = ${num(feederAmps(p), 0)} A` },
       {
         path: 'mv.substation.preset',
         label: '변전소(연계점) 위치',
@@ -143,7 +177,9 @@ export const SECTIONS = [
         ],
         hint: '배선도에서 S/S 표시를 끌어 옮겨도 됩니다.',
       },
-      { path: 'mv.voltageKv', label: '집전 전압', unit: 'kV', step: 0.1, adv: true },
+      { path: 'mv.faultKa', label: '단락전류 (0 = 검토 안 함)', unit: 'kA', step: 0.5, adv: true, hint: '내부망 모선의 단락전류를 넣으면 S ≥ I·√t / k (동 143, 알루미늄 94)로 구한 굵기보다 가는 케이블을 쓰지 않습니다. 전압을 바꿔도 이 값은 그대로이니 전압에 맞게 고쳐 넣으세요.' },
+      { path: 'mv.faultSec', label: '단락 지속시간', unit: 's', step: 0.1, adv: true, show: (p) => p.mv.faultKa > 0 },
+      { type: 'readout', adv: true, show: (p) => p.mv.faultKa > 0, text: (p, r) => `단락 강도로 정해지는 최소 굵기: ${num(Math.ceil(r.scMin))}㎟ 이상` },
       { path: 'mv.pf', label: '역률', step: 0.01, adv: true },
     ],
   },
@@ -152,7 +188,7 @@ export const SECTIONS = [
     title: '케이블',
     summary: (p) => {
       const col = isCentral(p) ? 'dcMain' : 'lv';
-      return `${CABLE_FAMILIES[familyOf(p.cables[col].family, col).id].material === 'Al' ? '집전 알루미늄' : '집전 동'} · ${familyOf(p.cables.mv.family, 'mv').material === 'Al' ? '22.9kV 알루미늄' : '22.9kV 동'}`;
+      return `${CABLE_FAMILIES[familyOf(p.cables[col].family, col).id].material === 'Al' ? '집전 알루미늄' : '집전 동'} · ${kvOf(p)} ${familyOf(p.cables.mv.family, 'mv').material === 'Al' ? '알루미늄' : '동'}`;
     },
     fields: [
       ...cableFields('dcString', 'DC 스트링', () => true, [
@@ -160,11 +196,33 @@ export const SECTIONS = [
       ]),
       ...cableFields('lv', '저압 AC (인버터 → 변압기)', (p) => !isCentral(p), [{ path: 'cables.lv.margin', label: '설계전류 여유율', step: 0.05, adv: true }]),
       ...cableFields('dcMain', 'DC 간선 (접속반 → 인버터)', isCentral),
-      ...cableFields('mv', '22.9kV', () => true, [
-        { path: 'cables.mv.stdOnly', label: '한전 표준 굵기만 사용', type: 'check', show: (p) => familyOf(p.cables.mv.family, 'mv').sizes.some((z) => !z.std) },
+      ...cableFields('mv', (p) => `${kvOf(p)} 내부망`, () => true, [
+        {
+          path: 'cables.mv.stdOnly',
+          label: (p) => {
+            const fam = familyOf(p.cables.mv.family, 'mv');
+            return `${fam.stdName || '한전 표준 굵기'}만 사용 (${fam.sizes.filter((z) => z.std).map((z) => z.s).join('·')}㎟)`;
+          },
+          type: 'check',
+          show: (p) => familyOf(p.cables.mv.family, 'mv').sizes.some((z) => !z.std),
+        },
         { path: 'cables.mv.taper', label: '구간별로 굵기 줄이기', type: 'check', hint: '끄면 한 피더의 모든 구간에 가장 굵은 구간의 굵기를 씁니다.' },
         { path: 'cables.mv.margin', label: '설계전류 여유율', step: 0.05, adv: true },
       ]),
+      { type: 'group', label: '트렌치 · 다조 포설' },
+      { path: 'cables.grouping.auto', label: '트렌치 회선 수로 저감 자동 계산', type: 'check', hint: '경로를 깐 뒤 회로마다 가장 붐비는 구간의 회선 수를 세어 다조 포설 저감계수를 정합니다. 수배전반이 적거나 기기가 몰릴수록 케이블이 굵어지고 트렌치가 늘어나는 효과가 반영됩니다.' },
+      { path: 'cables.grouping.lvPerTrench', label: (p) => `트렌치 1열 ${isCentral(p) ? 'DC 간선' : '저압'} 회선`, unit: '회선', step: 1, show: (p) => p.cables.grouping.auto, hint: '트렌치(관로 뱅크) 한 열에 함께 넣는 최대 회선 수. 넘치는 회선은 옆에 트렌치를 한 열 더 판다고 봅니다.' },
+      { path: 'cables.grouping.mvPerTrench', label: (p) => `트렌치 1열 ${kvOf(p)} 회선`, unit: '회선', step: 1, show: (p) => p.cables.grouping.auto },
+      { path: 'cables.grouping.dcPerTrench', label: '트렌치 1열 DC 스트링', unit: '회로', step: 10, show: (p) => p.cables.grouping.auto && atStation(p) },
+      { path: 'cables.grouping.spacing', label: '관로 간격', type: 'select', numeric: true, options: [{ v: 0, label: '밀착' }, { v: 0.25, label: '0.25 m' }, { v: 0.5, label: '0.5 m' }], show: (p) => p.cables.grouping.auto },
+      {
+        type: 'readout',
+        show: (p) => p.cables.grouping.auto,
+        text: (p, r) => {
+          const col = r.stat[r.collector];
+          return `가장 붐비는 구간: ${r.collector === 'dcMain' ? 'DC 간선' : '저압'} ${num(r.trench.maxLv)}회선 · ${kvOf(p)} ${num(r.trench.maxMv)}회선 → 트렌치 최대 ${num(r.trench.maxLines)}열. 다조 저감계수 ${num(col.gfMin, 2)}~1.00 (평균 ${num(col.gfAvg, 2)})`;
+        },
+      },
       { type: 'group', label: '공통' },
       { path: 'cables.slack', label: '경로 여유율', step: 0.01, hint: '도면상 경로 길이에 곱하는 값(굴곡·처짐·오차).' },
       { path: 'cables.tempC', label: '계산 도체 온도', unit: '℃', step: 5, adv: true, hint: '전압강하와 손실을 계산할 때의 도체 온도. 20℃ 는 KEC 간이식(35.6·30.8)과 같은 기준입니다.' },
@@ -183,19 +241,48 @@ export const SECTIONS = [
       { path: 'econ.lossHours', label: '손실 등가시간', unit: 'h/년', step: 50, hint: '피크 손실(kW)에 곱해 연간 손실량을 구하는 시간. 일사 분포를 반영하면 연간 발전시간의 절반 안팎입니다.' },
       { path: 'econ.years', label: '평가 기간', unit: '년', step: 1 },
       { path: 'econ.discount', label: '할인율', unit: '%', step: 0.5 },
-      { type: 'group', label: '부대 비용 (선택)' },
-      { path: 'econ.includeTrench', label: '트렌치 공사비 포함', type: 'check' },
-      { path: 'econ.trenchCost', label: '트렌치 단가', unit: '원/m', step: 5000, show: (p) => p.econ.includeTrench },
-      { path: 'econ.includeStation', label: '수배전반 설비비 포함', type: 'check' },
-      { path: 'econ.stationFixed', label: '수배전반 1대 고정비', unit: '백만원', step: 10, show: (p) => p.econ.includeStation },
-      { path: 'econ.transformerPerKva', label: '변압기 단가', unit: '원/kVA', step: 1000, show: (p) => p.econ.includeStation },
+      { type: 'group', label: '총비용에 넣을 항목' },
+      { type: 'readout', text: () => '총비용은 케이블비에 아래에서 켠 항목을 더한 값입니다. 비교·스윕·최적화와 ‘비용 최적’ 인버터 배치가 이 기준을 씁니다. 단가는 가정값이니 프로젝트 값으로 바꿔 쓰세요.' },
+      { path: 'econ.includeTrench', label: '트렌치 공사비', type: 'check' },
+      { path: 'econ.trenchCost', label: '트렌치 단가 (1열)', unit: '원/m', step: 5000, show: (p) => p.econ.includeTrench },
+      { path: 'econ.includeStation', label: '수배전반 설비비', type: 'check', hint: '이 항목을 빼면 수배전반을 많이 나눌수록 총비용이 줄어드는 것으로만 나옵니다.' },
+      { path: 'econ.stationFixed', label: '수배전반 1대 고정비', unit: '백만원', step: 10, show: (p) => p.econ.includeStation, hint: '특고압 개폐기, 저압반, 함체·기초처럼 용량과 무관하게 대수만큼 드는 비용. 22.9kV(25.8kV급) 기준으로 넣습니다.' },
+      { path: 'econ.transformerPerKva', label: '변압기 등 용량 비례분', unit: '원/kVA', step: 1000, show: (p) => p.econ.includeStation, hint: '22.9kV 기준으로 넣습니다.' },
+      {
+        path: 'econ.equip33Pct',
+        label: '33kV 설비 할증',
+        unit: '%',
+        step: 1,
+        show: (p) => p.econ.includeStation,
+        hint: '내부망이 33kV 일 때 수배전반 설비비(고정비 + 용량 비례분)에 얹는 비율. 36kV급 개폐기·변압기는 국내 표준인 25.8kV급보다 비쌉니다. 해외 가격표로는 변압기가 6% 안팎, 개폐장치는 +0~15% 부터 링메인유닛 약 3배까지여서 설비비 전체로 6~30% 범위이고, 기본값은 그 중간으로 잡은 가정입니다. 국내 견적으로 바꿔 쓰세요. 변전소 쪽 36kV 배전반과 주변압기 차이는 들어 있지 않습니다.',
+      },
+      {
+        type: 'readout',
+        show: (p) => p.econ.includeStation,
+        text: (p, r) => {
+          const n = Math.max(1, r.totals.nStations);
+          const base = r.cost.stationAll - r.cost.stationPremium;
+          const per = (base * p.econ.equip33Pct) / 100 / n;
+          return `33kV 수배전반 1대가 22.9kV 보다 약 ${num(Math.round(per / 1e5) * 10)}만원 비싸다는 가정입니다 (${num(n)}대 합계 ${num((per * n) / 1e8, 1)} 억원${is33(p) ? ', 지금 설비비에 포함' : ''}).`;
+        },
+      },
+      { path: 'econ.includeLoss', label: '손실 현재가치', type: 'check' },
+      { path: 'econ.install.include', label: '포설·단말 공사비', type: 'check', hint: '케이블을 까는 공사비(가닥·m 당)와 단말 처리비(도체 끝 1개소 당). 가늘고 긴 케이블이 많은 안과 굵고 짧은 케이블이 많은 안을 공정하게 비교하려면 필요합니다.' },
+      { path: 'econ.install.dcPerM', label: 'DC 스트링 포설', unit: '원/m', step: 50, show: (p) => p.econ.install.include, adv: true },
+      { path: 'econ.install.lvPerM', label: '저압·DC 간선 포설', unit: '원/m', step: 500, show: (p) => p.econ.install.include, adv: true },
+      { path: 'econ.install.mvPerM', label: '내부망 포설 (22.9·33kV 공통)', unit: '원/m', step: 500, show: (p) => p.econ.install.include, adv: true },
+      { path: 'econ.install.dcTerm', label: 'DC 단말(커넥터)', unit: '원/개', step: 500, show: (p) => p.econ.install.include, adv: true },
+      { path: 'econ.install.lvTerm', label: '저압 단말', unit: '원/개', step: 1000, show: (p) => p.econ.install.include, adv: true },
+      { path: 'econ.install.mvTerm', label: '22.9kV 종단접속', unit: '원/개', step: 10000, show: (p) => p.econ.install.include, adv: true },
+      { path: 'econ.install.mvTerm33', label: '33kV 종단접속', unit: '원/개', step: 10000, show: (p) => p.econ.install.include, adv: true },
+      { type: 'readout', text: (p, r) => `지금 총비용 ${num(r.cost.total / 1e8, 1)} 억원 = 케이블 ${num(r.cost.cable / 1e8, 1)}${p.econ.install.include ? ` + 포설·단말 ${num(r.cost.install / 1e8, 1)}` : ''}${p.econ.includeTrench ? ` + 트렌치 ${num(r.cost.trench / 1e8, 1)}` : ''}${p.econ.includeStation ? ` + 설비 ${num(r.cost.station / 1e8, 1)}` : ''}${p.econ.includeLoss ? ` + 손실 ${num(r.cost.loss / 1e8, 1)}` : ''}` },
     ],
   },
 ];
 
 /** 스윕에 쓸 수 있는 변수 */
 export const SWEEP_AXES = [
-  { id: 'stations', label: '22.9kV 수배전반 수', path: 'station.count', unit: '대', defaults: '6, 8, 10, 12, 16, 20, 25, 32, 40, 50' },
+  { id: 'stations', label: '수배전반 수', path: 'station.count', unit: '대', defaults: '6, 8, 10, 12, 16, 20, 25, 32, 40, 50' },
   {
     id: 'inverterKw',
     label: '인버터 정격 (kW)',
@@ -205,19 +292,67 @@ export const SWEEP_AXES = [
       p.inverter.maxKva = Math.round(v * (p.inverter.maxKva / Math.max(1, p.inverter.ratedKw)));
       p.inverter.ratedKw = v;
     },
+    current: (p) => p.inverter.ratedKw,
   },
+  {
+    id: 'dcSize',
+    label: 'DC 스트링 굵기 (㎟, 고정)',
+    unit: '㎟',
+    defaults: '4, 6, 10, 16',
+    apply: (p, v) => {
+      p.cables.dcString.mode = 'fixed';
+      p.cables.dcString.size = v;
+    },
+    current: (p) => (p.cables.dcString.mode === 'fixed' ? p.cables.dcString.size : null),
+  },
+  {
+    id: 'colSize',
+    label: '집전 케이블 굵기 (㎟, 고정)',
+    unit: '㎟',
+    defaults: '185, 240, 300, 400, 500, 630',
+    apply: (p, v) => {
+      for (const cat of ['lv', 'dcMain']) {
+        p.cables[cat].mode = 'fixed';
+        p.cables[cat].size = v;
+      }
+    },
+    current: (p) => {
+      const c = p.cables[isCentral(p) ? 'dcMain' : 'lv'];
+      return c.mode === 'fixed' ? c.size : null;
+    },
+  },
+  { id: 'trenchCap', label: '트렌치 1열 저압 회선 수', path: 'cables.grouping.lvPerTrench', unit: '회선', defaults: '2, 4, 6, 9, 12' },
+  { id: 'kinds', label: '굵기 종류 수 제한 (모든 구분)', path: 'cables.dcString.maxSizes|cables.lv.maxSizes|cables.dcMain.maxSizes|cables.mv.maxSizes', unit: '종', defaults: '1, 2, 3, 4' },
   { id: 'band', label: '남북 도로 사이 구조물 수', path: 'layout.tablesPerBand', unit: '개', defaults: '4, 6, 8, 10, 14' },
   { id: 'vd', label: '전압강하 한도 (%)', path: 'cables.dcString.vdLimit|cables.lv.vdLimit|cables.dcMain.vdLimit', unit: '%', defaults: '1, 1.5, 2, 3' },
   { id: 'feeder', label: '피더 1회선 한도 (MVA)', path: 'mv.feederMaxMva', unit: 'MVA', defaults: '10, 15, 20, 25' },
+  { id: 'equip33', label: '33kV 설비 할증 (%)', path: 'econ.equip33Pct', unit: '%', defaults: '0, 5, 10, 15, 20, 30' },
   { id: 'pitch', label: '행 간격 (m)', path: 'layout.rowPitch', unit: 'm', defaults: '7, 8, 9, 10, 12' },
 ];
 
 export const SWEEP_SERIES = [
   { id: 'none', label: '나누지 않음' },
-  { id: 'placement', label: '인버터 배치', path: 'inverter.placement', values: ['center', 'roadside', 'station'], names: { center: '어레이 내부', roadside: '도로변', station: '수배전반 옆' } },
+  { id: 'placement', label: '인버터 배치', path: 'inverter.placement', values: ['center', 'roadside', 'auto', 'station'], names: { center: '어레이 내부', roadside: '도로변', auto: '비용 최적', station: '수배전반 옆' } },
   { id: 'lvMetal', label: '저압 도체 재질', path: 'cables.lv.family|cables.dcMain.family', values: ['lv-al', 'lv-cu'], names: { 'lv-al': '알루미늄', 'lv-cu': '동' } },
-  { id: 'mvMetal', label: '22.9kV 도체 재질', path: 'cables.mv.family', values: ['mv-cu', 'mv-al'], names: { 'mv-cu': '동 (CNCV-W)', 'mv-al': '알루미늄 (TR-CNCE-W/AL)' } },
-  { id: 'topology', label: '22.9kV 구성', path: 'mv.topology', values: ['radial', 'chain', 'loop'], names: { radial: '방사형', chain: '직렬', loop: '루프' } },
+  {
+    id: 'voltage',
+    label: '내부망 전압',
+    values: [22.9, 33],
+    names: { 22.9: '22.9kV', 33: '33kV' },
+    apply: (p, v) => {
+      setMvVoltage(p, v);
+    },
+    current: (p) => mvClassOf(p.mv.voltageKv).kv,
+  },
+  {
+    id: 'mvMetal',
+    label: '내부망 도체 재질',
+    path: 'cables.mv.family',
+    values: ['mv-cu', 'mv-al'],
+    names: { 'mv-cu': '동', 'mv-al': '알루미늄' },
+    current: (p) => (familyOf(p.cables.mv.family, 'mv').material === 'Al' ? 'mv-al' : 'mv-cu'),
+  },
+  { id: 'topology', label: '내부망 구성', path: 'mv.topology', values: ['radial', 'chain', 'loop'], names: { radial: '방사형', chain: '직렬', loop: '루프' } },
   { id: 'mode', label: '굵기 선정 방식', path: 'cables.dcString.mode|cables.lv.mode|cables.dcMain.mode|cables.mv.mode', values: ['min', 'econ'], names: { min: '최소 굵기', econ: '경제 굵기' } },
   { id: 'type', label: '인버터 형식', path: 'inverter.type', values: ['string', 'central'], names: { string: '스트링', central: '센트럴' } },
 ];
@@ -248,16 +383,17 @@ export const METRIC_VIEWS = [
   },
   {
     id: 'total',
-    label: '총비용 (케이블 + 손실 + 부대)',
+    label: '총비용 (포함 항목 합계)',
     unit: '억원',
     scale: 1e-8,
     parts: [
       { key: 'costDcString', series: 'dc' },
       { key: 'costCollector', series: 'col' },
       { key: 'costMv', series: 'mv' },
-      { key: 'costLoss', series: 'loss' },
+      { key: 'costLossInc', series: 'loss' },
       { key: 'costTrench', series: 'trench' },
       { key: 'costStation', series: 'equip' },
+      { key: 'costInstall', series: 'install' },
     ],
   },
   {
@@ -276,10 +412,11 @@ export const METRIC_VIEWS = [
 export const SERIES = {
   dc: { label: 'DC 스트링', color: '--s-dc' },
   col: { label: '집전 (저압 AC · DC 간선)', color: '--s-col' },
-  mv: { label: '22.9kV', color: '--s-mv' },
+  mv: { label: '내부망 (22.9 · 33kV)', color: '--s-mv' },
   loss: { label: '손실 (현재가치)', color: '--s-loss' },
   trench: { label: '트렌치', color: '--s-trench' },
   equip: { label: '수배전반 설비', color: '--s-equip' },
+  install: { label: '포설·단말 공사', color: '--s-install' },
   cu: { label: '동', color: '--s-cu' },
   al: { label: '알루미늄', color: '--s-al' },
 };

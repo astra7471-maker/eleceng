@@ -18,12 +18,8 @@ export function buildForm(root, sections, ctx) {
     const body = h('div', { class: 'sec-body' });
     const advBody = h('div', { class: 'sec-adv-body' });
     const advFields = sec.fields.filter((f) => f.adv);
-    const details = h(
-      'details',
-      { class: 'sec', id: `sec-${sec.id}`, open: ctx.isOpen(sec.id) },
-      h('summary', { class: 'sec-head' }, h('span', { class: 'sec-title', text: sec.title }), summary),
-      body,
-    );
+    const title = h('span', { class: 'sec-title', text: typeof sec.title === 'function' ? '' : sec.title });
+    const details = h('details', { class: 'sec', id: `sec-${sec.id}`, open: ctx.isOpen(sec.id) }, h('summary', { class: 'sec-head' }, title, summary), body);
     details.addEventListener('toggle', () => ctx.setOpen(sec.id, details.open));
     for (const f of sec.fields) (f.adv ? advBody : body).append(makeField(f));
     if (advFields.length) {
@@ -38,6 +34,7 @@ export function buildForm(root, sections, ctx) {
     }
     syncers.push(() => {
       const r = ctx.result();
+      if (typeof sec.title === 'function') title.textContent = safe(() => sec.title(ctx.params()));
       summary.textContent = r && sec.summary ? safe(() => sec.summary(ctx.params(), r)) : '';
     });
     root.append(details);
@@ -50,8 +47,13 @@ export function buildForm(root, sections, ctx) {
       return c.el;
     }
     if (f.type === 'group') {
-      const el = h('div', { class: 'f-group', text: f.label });
-      if (f.show) syncers.push(() => (el.hidden = !f.show(ctx.params())));
+      const el = h('div', { class: 'f-group', text: typeof f.label === 'function' ? '' : f.label });
+      if (f.show || typeof f.label === 'function') {
+        syncers.push(() => {
+          if (typeof f.label === 'function') el.textContent = safe(() => f.label(ctx.params()));
+          if (f.show) el.hidden = !f.show(ctx.params());
+        });
+      }
       return el;
     }
     if (f.type === 'readout') {

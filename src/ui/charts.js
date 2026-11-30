@@ -216,3 +216,154 @@ export function thinSplit(parts) {
   }
   return bar;
 }
+
+/**
+ * 선택지별 영향: 변수마다 그 값을 고정했을 때 얻을 수 있는 최선이 전체 최적보다 얼마나 나쁜지.
+ * @param effects optimizeDesign 결과의 effects
+ * @param best 전체 최적의 목적값
+ */
+export function penaltyBars(effects, best, unit) {
+  const root = h('div', { class: 'chart effects' });
+  let max = 0;
+  for (const e of effects) for (const l of e.levels) if (l.best !== null) max = Math.max(max, l.best - best);
+  if (!(max > 0)) max = 1;
+  for (const e of effects) {
+    root.append(
+      h(
+        'section',
+        { class: 'eff' },
+        h('h4', null, e.label, h('span', { class: 'th-u', text: `폭 ${auto(e.spread)} ${unit}` })),
+        e.levels.map((l) => {
+          const pen = l.best === null ? null : Math.max(0, l.best - best);
+          const opt = pen !== null && pen < 1e-9;
+          return h(
+            'div',
+            { class: `eff-row${opt ? ' opt' : ''}` },
+            h('span', { class: 'eff-l', text: l.name }),
+            h(
+              'div',
+              { class: 'eff-track' },
+              pen === null ? h('span', { class: 'eff-v na', text: '가능한 조합 없음' }) : [h('b', { style: { width: `${(pen / max) * 72}%` } }), h('span', { class: 'eff-v', text: opt ? '최적' : `+${auto(pen)} ${unit}` })],
+            ),
+          );
+        }),
+      ),
+    );
+  }
+  return root;
+}
+
+/**
+ * 산점도. 가능한 모든 안은 회색 점, 파레토 경계는 잉크색 점과 선, 고른 안은 고리로 강조한다.
+ * @param o {{ points: {x:number, y:number, pareto?:boolean, picked?:boolean, best?:boolean, title:string, rows:[string,string][], onPick?:()=>void}[],
+ *             xLabel:string, yLabel:string, unit:string }}
+ */
+export function scatterPlot(o) {
+  const root = h('div', { class: 'chart' });
+  root.append(
+    h(
+      'div',
+      { class: 'legend' },
+      h('span', { class: 'legend-i' }, h('i', { class: 'dotk' }), '가능한 안'),
+      h('span', { class: 'legend-i' }, h('i', { class: 'dotk par' }), '파레토 경계 (투자비와 손실을 함께 더 줄일 수 없는 안)'),
+      h('span', { class: 'legend-i' }, h('i', { class: 'dotk pick' }), '선택한 안'),
+    ),
+  );
+  const W = 620;
+  const H = 300;
+  const padL = 52;
+  const padR = 18;
+  const padT = 14;
+  const padB = 42;
+  const xs = o.points.map((q) => q.x);
+  const ys = o.points.map((q) => q.y);
+  const span = (vals) => {
+    let lo = Math.min(...vals);
+    let hi = Math.max(...vals);
+    if (!(hi > lo)) {
+      lo -= 1;
+      hi += 1;
+    }
+    const step = niceStep(hi - lo, 5);
+    return { lo: Math.floor(lo / step) * step, hi: Math.ceil(hi / step) * step, step };
+  };
+  const ax = span(xs);
+  const ay = span(ys);
+  const X = (v) => padL + ((v - ax.lo) / (ax.hi - ax.lo)) * (W - padL - padR);
+  const Y = (v) => H - padB - ((v - ay.lo) / (ay.hi - ay.lo)) * (H - padT - padB);
+  const digits = (step) => (step >= 1 ? 0 : step >= 0.1 ? 1 : 2);
+  const svg = s('svg', { class: 'chart-svg scatter', width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${o.xLabel} 대 ${o.yLabel} 산점도` });
+  for (let v = ay.lo; v <= ay.hi + 1e-9; v += ay.step) {
+    svg.append(s('line', { x1: padL, x2: W - padR, y1: Y(v), y2: Y(v), class: 'grid' }), s('text', { x: padL - 6, y: Y(v) + 3.5, class: 'tick', 'text-anchor': 'end', text: num(v, digits(ay.step)) }));
+  }
+  for (let v = ax.lo; v <= ax.hi + 1e-9; v += ax.step) {
+    svg.append(s('line', { x1: X(v), x2: X(v), y1: padT, y2: H - padB, class: 'grid' }), s('text', { x: X(v), y: H - padB + 15, class: 'tick', 'text-anchor': 'middle', text: num(v, digits(ax.step)) }));
+  }
+  svg.append(
+    s('line', { x1: padL, x2: W - padR, y1: H - padB, y2: H - padB, class: 'axis' }),
+    s('line', { x1: padL, x2: padL, y1: padT, y2: H - padB, class: 'axis' }),
+    s('text', { x: (padL + W - padR) / 2, y: H - 6, class: 'tick', 'text-anchor': 'middle', text: `${o.xLabel} (${o.unit})` }),
+    s('text', { x: 12, y: (padT + H - padB) / 2, class: 'tick', 'text-anchor': 'middle', transform: `rotate(-90 12 ${(padT + H - padB) / 2})`, text: `${o.yLabel} (${o.unit})` }),
+  );
+  const front = o.points.filter((q) => q.pareto).sort((a, b) => a.x - b.x);
+  if (front.length > 1) svg.append(s('polyline', { class: 'front', points: front.map((q) => `${X(q.x).toFixed(1)},${Y(q.y).toFixed(1)}`).join(' ') }));
+  for (const q of o.points) if (!q.pareto) svg.append(s('circle', { cx: X(q.x), cy: Y(q.y), r: 3.5, class: 'pt' }));
+  for (const q of front) svg.append(s('circle', { cx: X(q.x), cy: Y(q.y), r: 5, class: 'pt par' }));
+  const ring = s('circle', { r: 9, class: 'ring', visibility: 'hidden' });
+  const hover = s('circle', { r: 8, class: 'hover', visibility: 'hidden' });
+  svg.append(ring, hover);
+  const picked = o.points.find((q) => q.picked);
+  if (picked) {
+    ring.setAttribute('cx', X(picked.x));
+    ring.setAttribute('cy', Y(picked.y));
+    ring.setAttribute('visibility', 'visible');
+    svg.append(s('text', { x: X(picked.x) + 12, y: Y(picked.y) - 8, class: 'mark', text: picked.best ? '최적' : '선택' }));
+  }
+
+  const tip = h('div', { class: 'chart-tip', hidden: true });
+  const nearest = (e) => {
+    const b = svg.getBoundingClientRect();
+    const px = ((e.clientX - b.left) / b.width) * W;
+    const py = ((e.clientY - b.top) / b.height) * H;
+    let best = null;
+    let bd = 26;
+    for (const q of o.points) {
+      const d = Math.hypot(X(q.x) - px, Y(q.y) - py) - (q.pareto ? 3 : 0); // 경계 위 점을 조금 우선한다
+      if (d < bd) {
+        bd = d;
+        best = q;
+      }
+    }
+    return best;
+  };
+  const show = (q) => {
+    hover.setAttribute('cx', X(q.x));
+    hover.setAttribute('cy', Y(q.y));
+    hover.setAttribute('visibility', 'visible');
+    tip.replaceChildren(h('div', { class: 'tip-t', text: q.title }), ...q.rows.map(([k, v]) => h('div', { class: 'tip-row' }, h('span', { class: 'tip-v', text: v }), h('span', { class: 'tip-k', text: k }))), q.onPick ? h('div', { class: 'tip-n', text: '누르면 이 안을 자세히 봅니다' }) : null);
+    tip.hidden = false;
+    const box = root.getBoundingClientRect();
+    const sb = svg.getBoundingClientRect();
+    let tx = sb.left - box.left + (X(q.x) / W) * sb.width + 14;
+    if (tx + tip.offsetWidth > box.width - 4) tx = Math.max(4, tx - tip.offsetWidth - 28);
+    tip.style.left = `${tx}px`;
+    tip.style.top = `${Math.max(4, sb.top - box.top + (Y(q.y) / H) * sb.height - 10)}px`;
+  };
+  const hide = () => {
+    tip.hidden = true;
+    hover.setAttribute('visibility', 'hidden');
+  };
+  svg.addEventListener('pointermove', (e) => {
+    const q = nearest(e);
+    if (q) show(q);
+    else hide();
+    svg.style.cursor = q && q.onPick ? 'pointer' : '';
+  });
+  svg.addEventListener('pointerleave', hide);
+  svg.addEventListener('click', (e) => {
+    const q = nearest(e);
+    if (q && q.onPick) q.onPick();
+  });
+  root.append(h('div', { class: 'chart-scroll' }, svg), tip);
+  return root;
+}

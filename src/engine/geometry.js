@@ -121,6 +121,29 @@ export function rectInside(poly, x0, y0, x1, y1, clearance = 0) {
   return true;
 }
 
+/**
+ * 축 정렬 사각형이 다각형(제외 구역)에 닿거나 clearance 안으로 다가가는지.
+ * 사각형 둘레와 중심의 표본점, 그리고 다각형 꼭짓점으로 검사한다.
+ */
+export function rectTouchesPolygon(poly, x0, y0, x1, y1, clearance = 0) {
+  const nx = Math.max(1, Math.ceil((x1 - x0) / 8));
+  const ny = Math.max(1, Math.ceil((y1 - y0) / 8));
+  const hit = (x, y) => pointInPolygon(x, y, poly) || (clearance > 0 && distToBoundary(x, y, poly) < clearance - 1e-6);
+  for (let i = 0; i <= nx; i++) {
+    const x = x0 + ((x1 - x0) * i) / nx;
+    if (hit(x, y0) || hit(x, y1)) return true;
+  }
+  for (let j = 0; j <= ny; j++) {
+    const y = y0 + ((y1 - y0) * j) / ny;
+    if (hit(x0, y) || hit(x1, y)) return true;
+  }
+  if (hit((x0 + x1) / 2, (y0 + y1) / 2)) return true;
+  for (const [vx, vy] of poly) {
+    if (vx > x0 - clearance && vx < x1 + clearance && vy > y0 - clearance && vy < y1 + clearance) return true;
+  }
+  return false;
+}
+
 /** 다각형 도심 */
 export function centroidOf(poly) {
   let a = 0;
