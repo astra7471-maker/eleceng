@@ -1,6 +1,6 @@
 // 화면 조립과 상태 관리
 
-import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, familyOf, getPath, hostCatalog, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, migrateParams, mvClassOf, mvName, normalizeParams, optimizeDesign, runSweep, sensitivity, setMvVoltage, setPath, summarize } from '../engine/index.js';
+import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, familyOf, getPath, hostCatalog, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, migrateParams, mvClassOf, mvName, normalizeParams, optimizeDesign, parcelMode, runSweep, sensitivity, setMvVoltage, setPath, summarize } from '../engine/index.js';
 import { connectHost, isEmbedded } from './embed.js';
 import { toDxf } from './exporters.js';
 import { parseBoundary } from './geoimport.js';
@@ -49,7 +49,7 @@ const state = {
   scenarios: [],
   activeId: '',
   tab: 'boq',
-  layers: { zones: true, dc: true, col: true, mv: true, devices: true, labels: true },
+  layers: { zones: true, dc: true, col: true, mv: true, devices: true, labels: true, parcels: true },
   open: { site: true, inverter: true, station: true, mv: true, cables: false, econ: false },
   sweep: { axis: 'stations', series: 'placement', view: 'cost', values: {} },
   compareView: 'cost',
@@ -356,7 +356,7 @@ function recompute() {
   if (state.sel && state.sel.type === 'feeder' && state.sel.id >= result.feeders.length) state.sel = null;
   renderScenarios();
   form.sync();
-  if (ui.toolsKv !== result.mvName) renderTools();
+  if (ui.toolsKv !== toolsKey()) renderTools();
   map.setSelection(state.sel);
   map.setResult(result);
   renderInspect();
@@ -369,6 +369,28 @@ function recompute() {
 }
 
 // ── 배선도 도구막대 · 표제란 ──────────────────────────────────────
+// 도구막대를 다시 그려야 하는지 가리는 값: 내부망 전압 이름, 필지로 나눈 배치인지
+const toolsKey = () => (result ? `${result.mvName}|${result.site.parcels ? 1 : 0}` : '');
+
+/** 빠진 필지를 켜고 끈다(k 열, j 행). 땅은 모든 배선안이 함께 쓰므로 필지로 나눈 안에는 모두 적용한다. k 가 없으면 모두 되살린다 */
+function toggleParcel(k, j) {
+  const cur = active();
+  const same = (q) => q[0] === k && q[1] === j;
+  const was = (cur.params.layout.parcelSkip || []).some(same);
+  const cols = result && result.site.grid ? result.site.grid.cols : 0;
+  for (const sc of state.scenarios) {
+    const p = sc.params;
+    if (sc !== cur && !parcelMode(p)) continue;
+    const list = k == null ? [] : (p.layout.parcelSkip || []).filter((q) => !same(q));
+    if (k != null && !was) list.push([k, j]);
+    p.layout.parcelSkip = list;
+    // 격자의 가로 필지 수가 나중에 달라져 빠진 자리가 어긋나지 않게, 지금 수로 붙잡아 둔다
+    if (list.length && !(p.layout.parcelCols > 0) && cols) p.layout.parcelCols = cols;
+    p.station.overrides = {};
+    invalidateSummary(sc.id);
+  }
+  recompute();
+}
 function renderTools() {
   const layerDefs = [
     ['zones', '구역 색', '수배전반별로 어레이를 다른 색으로'],
@@ -378,7 +400,15 @@ function renderTools() {
     ['devices', '기기', '인버터·접속반'],
     ['labels', '이름', ''],
   ];
-  ui.toolsKv = result ? result.mvName : '';
+  // 필지로 나눈 배치일 때만: 필지 경계와 둑·농로·배수로 표시
+  const parcels = !!(result && result.site.parcels);
+  if (parcels) layerDefs.push(['parcels', '필지·둑', '경지정리 필지(발전소 하나씩)의 경계, 필지 사이 둑·농로·배수로, 빠진 필지']);
+  // 필지로 나눈 배치에서는 부지 경계를 끌어 고치는 대신 필지를 하나씩 뺀다
+  if ((ui.mapMode === 'site' && parcels) || (ui.mapMode === 'parcel' && !parcels)) {
+    ui.mapMode = 'select';
+    map.setMode('select');
+  }
+  ui.toolsKv = toolsKey();
   const chips = layerDefs.map(([key, label, title]) => {
     const b = h('button', { type: 'button', class: `chip${state.layers[key] ? ' on' : ''}`, 'aria-pressed': state.layers[key] ? 'true' : 'false', title: title || label }, ['dc', 'col', 'mv'].includes(key) ? h('i', { class: 'ln', style: { background: `var(${SERIES[key].color})` } }) : null, label);
     b.addEventListener('click', () => {
@@ -389,9 +419,17 @@ function renderTools() {
     });
     return b;
   });
-  const edit = h('button', { type: 'button', class: `chip sq${ui.mapMode === 'site' ? ' on' : ''}`, 'aria-pressed': ui.mapMode === 'site' ? 'true' : 'false', text: '부지 편집', title: '부지 경계의 꼭짓점을 끌어 옮기거나 추가·삭제합니다' });
+  const editMode = parcels ? 'parcel' : 'site';
+  const edit = h('button', {
+    type: 'button',
+    class: `chip sq${ui.mapMode === editMode ? ' on' : ''}`,
+    id: parcels ? 'parcel-edit' : 'site-edit',
+    'aria-pressed': ui.mapMode === editMode ? 'true' : 'false',
+    text: parcels ? '필지 빼기' : '부지 편집',
+    title: parcels ? '확보하지 못한 필지를 눌러 빠진 필지로 표시합니다. 다시 누르면 되살아납니다' : '부지 경계의 꼭짓점을 끌어 옮기거나 추가·삭제합니다',
+  });
   edit.addEventListener('click', () => {
-    ui.mapMode = ui.mapMode === 'site' ? 'select' : 'site';
+    ui.mapMode = ui.mapMode === editMode ? 'select' : editMode;
     map.setMode(ui.mapMode);
     renderTools();
   });
@@ -413,8 +451,11 @@ function renderTools() {
           h('button', { type: 'button', class: 'btn small', id: 'hole-add', text: '제외 구역 추가', onClick: addHole }),
           ' 네모(꼭짓점)를 끌어 옮기고, 변 가운데 동그라미를 끌면 꼭짓점이 추가됩니다. 제외 구역은 안쪽을 끌어 옮깁니다. 꼭짓점이나 제외 구역 위에서 Delete 키를 누르면 지워집니다.',
         )
-      : null,
+      : ui.mapMode === 'parcel'
+        ? h('p', { class: 'tool-hint' }, '필지를 누르면 빠진 필지가 되고, 다시 누르면 되살아납니다. 빠진 만큼 발전소는 북쪽 끝의 다음 자리로 옮겨 놓입니다. 모든 배선안에 함께 적용됩니다.')
+        : null,
   );
+  if (ui.onMapMode) ui.onMapMode();
 }
 
 function renderInspect() {
@@ -472,7 +513,18 @@ function renderTitle() {
   const cell = (label, value) => h('div', { class: 'tb-cell' }, h('span', { class: 'tb-l', text: label }), h('span', { class: 'tb-v', text: value }));
   const key = (cls, label, color) => h('span', { class: 'lg' }, h('i', { class: cls, style: color ? { background: `var(${color})` } : null }), label);
   put(el.title, 
-    h('div', { class: 'tb-legend', 'aria-label': '범례' }, key('ln', 'DC 스트링', '--s-dc'), key('ln', colLabel, '--s-col'), key('ln thick', r.mvName, '--s-mv'), key('mk st', '수배전반'), key('mk ss', '변전소(연계점)'), r.atStation ? null : key('mk dv', r.collector === 'dcMain' ? '접속반' : '인버터')),
+    h(
+      'div',
+      { class: 'tb-legend', 'aria-label': '범례' },
+      key('ln', 'DC 스트링', '--s-dc'),
+      key('ln', colLabel, '--s-col'),
+      key('ln thick', r.mvName, '--s-mv'),
+      key('mk st', '수배전반'),
+      key('mk ss', '변전소(연계점)'),
+      r.atStation ? null : key('mk dv', r.collector === 'dcMain' ? '접속반' : '인버터'),
+      // 필지로 나눈 배치: 필지 사이 틈의 종류와 빠진 필지
+      r.site.parcels ? [key('mk band', `둑 ${num(r.site.parcel.bund, 1)} m`, '--map-bund'), key('mk band', `농로 ${num(r.site.parcel.road, 1)} m`, '--map-farm'), key('mk band', `배수로 ${num(r.site.parcel.drain, 1)} m`, '--map-drain'), r.site.skipped.length ? key('mk gone', `빠진 필지 ${num(r.site.skipped.length)}`) : null] : null,
+    ),
     h(
       'div',
       { class: 'tb-cells' },
@@ -859,6 +911,7 @@ function siteShapeControl() {
       const poly = p.site.mode === 'polygon';
       sel.value = !poly ? 'auto' : SITE_PRESETS[p.site.preset] ? p.site.preset : 'custom';
       box.hidden = !poly;
+      hint.hidden = parcelMode(p);
       if (poly && document.activeElement !== coords && p.site.polygon) coords.value = p.site.polygon.map((q) => `${Math.round(q[0] * 10) / 10}, ${Math.round(q[1] * 10) / 10}`).join('\n');
       if (poly && result && result.totals.fitKwp) {
         fitBtn.title = `지금 부지에는 최대 ${num(result.totals.fitKwp / 1000, 1)} MWp 가 들어갑니다`;
@@ -914,10 +967,41 @@ function siteHolesControl() {
     el: wrap,
     sync() {
       const p = active().params;
+      wrap.hidden = parcelMode(p); // 필지로 나눈 배치에서는 제외 구역 대신 필지를 뺀다
       const holes = p.site.mode === 'polygon' ? p.site.holes || [] : [];
       const area = result && result.site.holes ? result.site.holes.reduce((sum, hole) => sum + Math.abs(ringArea(hole)), 0) / 1e4 : 0;
       text.textContent = holes.length ? `제외 구역 ${holes.length}곳 · ${num(area, 2)} ha (저수지·철탑·건물 등)` : '저수지·철탑·건물처럼 비워 둘 곳이 있으면';
       clearBtn.hidden = holes.length === 0;
+    },
+  };
+}
+
+/** 빠진 필지: 몇 곳인지 보여 주고, 배선도에서 고르는 방식으로 켜거나 모두 되살린다 */
+function parcelSkipControl() {
+  const text = h('span');
+  const pickBtn = h('button', { type: 'button', class: 'btn small', id: 'parcel-pick', text: '배선도에서 고르기' });
+  const clearBtn = h('button', { type: 'button', class: 'btn small', id: 'parcel-clear', text: '모두 되살리기' });
+  pickBtn.addEventListener('click', () => {
+    ui.mapMode = ui.mapMode === 'parcel' ? 'select' : 'parcel';
+    map.setMode(ui.mapMode);
+    renderTools();
+  });
+  clearBtn.addEventListener('click', () => toggleParcel(null));
+  const wrap = h('div', { class: 'f-readout hole-row' }, text, pickBtn, clearBtn);
+  // 배선도 도구막대에서 켜고 꺼도 단추 글자가 따라가게 한다
+  ui.onMapMode = () => {
+    pickBtn.textContent = ui.mapMode === 'parcel' ? '고르기 끝' : '배선도에서 고르기';
+  };
+  return {
+    el: wrap,
+    sync() {
+      const on = parcelMode(active().params);
+      wrap.hidden = !on;
+      if (!on) return;
+      const n = result && result.site.parcels ? result.site.skipped.length : 0;
+      text.textContent = n ? `빠진 필지 ${num(n)}곳 (확보하지 못한 땅)` : '중간에 빠진 필지가 있으면';
+      ui.onMapMode();
+      clearBtn.hidden = n === 0;
     },
   };
 }
@@ -1179,13 +1263,14 @@ function boot() {
       p.station.overrides = {};
       if (done || (result && result.ms < 90)) recompute();
     },
+    toggleParcel,
   });
   map.setLayers(state.layers);
   form = buildForm(el.params, SECTIONS, {
     params: () => active().params,
     result: () => result,
     set: setParam,
-    custom: { siteShape: siteShapeControl, siteHoles: siteHolesControl, stationOverrides: stationOverridesControl, mvVoltageNote: mvVoltageControl },
+    custom: { siteShape: siteShapeControl, siteHoles: siteHolesControl, parcelSkip: parcelSkipControl, stationOverrides: stationOverridesControl, mvVoltageNote: mvVoltageControl },
     locked: lockedHint,
     isOpen: (id) => !!state.open[id],
     setOpen: (id, open) => {

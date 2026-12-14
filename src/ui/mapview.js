@@ -21,7 +21,8 @@ export class MapView {
   /**
    * @param root 캔버스를 넣을 요소
    * @param hooks {{ select:(sel:object|null)=>void, moveStation:(id:number,x:number,y:number,done:boolean)=>void,
-   *                 moveSub:(x:number,y:number,done:boolean)=>void, editSite:(poly:number[][],done:boolean)=>void }}
+   *                 moveSub:(x:number,y:number,done:boolean)=>void, editSite:(poly:number[][],done:boolean)=>void,
+   *                 toggleParcel:(k:number,j:number)=>void }}
    */
   constructor(root, hooks, opts = {}) {
     this.root = root;
@@ -31,7 +32,7 @@ export class MapView {
     this.tip = h('div', { class: 'map-tip', hidden: true });
     root.append(this.canvas, this.tip);
     this.ctx = this.canvas.getContext('2d');
-    this.layers = { tables: true, zones: true, dc: true, col: true, mv: true, devices: true, labels: true };
+    this.layers = { tables: true, zones: true, dc: true, col: true, mv: true, devices: true, labels: true, parcels: true };
     this.mode = 'select';
     this.scale = 1;
     this.ox = 0;
@@ -106,7 +107,7 @@ export class MapView {
   setMode(mode) {
     this.mode = mode;
     this.setHover(null);
-    this.canvas.classList.toggle('editing', mode === 'site');
+    this.canvas.classList.toggle('editing', mode === 'site' || mode === 'parcel');
     this.draw();
   }
 
@@ -152,7 +153,7 @@ export class MapView {
 
   // ── 준비 ────────────────────────────────────────────────────────
   readColors() {
-    const names = ['map-bg', 'map-site', 'map-road', 'ink', 'ink-2', 'ink-3', 'surface', 'line-2', 's-dc', 's-col', 's-mv', 'table', 'sel'];
+    const names = ['map-bg', 'map-site', 'map-road', 'map-farm', 'map-bund', 'map-drain', 'map-parcel', 'ink', 'ink-2', 'ink-3', 'surface', 'line-2', 's-dc', 's-col', 's-mv', 'table', 'sel'];
     for (const n of names) this.colors[n] = cssVar(`--${n}`);
     this.colors.zones = [];
     for (let i = 1; i <= ZONES; i++) this.colors.zones.push(cssVar(`--zone-${i}`));
@@ -202,13 +203,38 @@ export class MapView {
     }
     this.roadPath = new Path2D();
     const bb = r.site.bbox;
-    for (const x of r.site.roadsV) {
-      this.roadPath.moveTo(x, bb.minY);
-      this.roadPath.lineTo(x, bb.maxY);
-    }
-    for (const y of r.site.roadsH) {
-      this.roadPath.moveTo(bb.minX, y);
-      this.roadPath.lineTo(bb.maxX, y);
+    // 필지로 나눈 배치: 필지 사이 틈을 종류(둑·농로·배수로)별로 따로 그리고, 필지·빠진 필지·남는 자리의 사각형을 준비한다
+    this.strips = null;
+    this.parcelPath = null;
+    this.skipPath = null;
+    this.emptyPath = null;
+    if (r.site.parcels) {
+      this.strips = { bund: new Path2D(), road: new Path2D(), drain: new Path2D() };
+      for (const g of r.site.stripsV) {
+        this.strips[g.kind].moveTo(g.at, bb.minY);
+        this.strips[g.kind].lineTo(g.at, bb.maxY);
+      }
+      for (const g of r.site.stripsH) {
+        this.strips[g.kind].moveTo(bb.minX, g.at);
+        this.strips[g.kind].lineTo(bb.maxX, g.at);
+      }
+      const rects = (list) => {
+        const path = new Path2D();
+        for (const c of list) path.rect(c.x0, c.y0, c.x1 - c.x0, c.y1 - c.y0);
+        return path;
+      };
+      this.parcelPath = rects(r.site.parcels);
+      this.skipPath = rects(r.site.skipped);
+      this.emptyPath = rects(r.site.empties);
+    } else {
+      for (const x of r.site.roadsV) {
+        this.roadPath.moveTo(x, bb.minY);
+        this.roadPath.lineTo(x, bb.maxY);
+      }
+      for (const y of r.site.roadsH) {
+        this.roadPath.moveTo(bb.minX, y);
+        this.roadPath.lineTo(bb.maxX, y);
+      }
     }
 
     this.dcPath = new Path2D();
@@ -315,7 +341,57 @@ export class MapView {
     ctx.lineCap = 'butt';
     ctx.stroke(this.roadPath);
     ctx.restore();
+    if (this.strips) {
+      // 빠진 필지와 격자의 남는 자리는 부지가 아니므로 바탕 빛으로 덮는다
+      ctx.fillStyle = col['map-bg'];
+      ctx.fill(this.skipPath);
+      ctx.fill(this.emptyPath);
+      // 필지 사이와 바깥 줄 너머의 틈: 농로(+용수로)·배수로·둑을 제 폭대로(바깥 것은 부지 경계선 위에 걸쳐 그린다).
+      // '필지·둑' 표시를 끄면 모두 도로 빛으로 그린다
+      const sp = r.site.parcel;
+      ctx.lineCap = 'butt';
+      for (const [kind, w, color] of [['road', sp.road, 'map-farm'], ['drain', sp.drain, 'map-drain'], ['bund', sp.bund, 'map-bund']]) {
+        ctx.strokeStyle = col[L.parcels ? color : 'map-road'];
+        ctx.lineWidth = Math.max(w, 1.5 / s);
+        ctx.stroke(this.strips[kind]);
+      }
+    }
     ctx.lineCap = 'round';
+    if (this.strips && (L.parcels || this.mode === 'parcel')) {
+      // 빠진 필지: 빗금
+      if (r.site.skipped.length) {
+        ctx.save();
+        ctx.clip(this.skipPath);
+        const bb = r.site.bbox;
+        const step = Math.max(6 / s, 4);
+        const span = bb.maxY - bb.minY;
+        ctx.strokeStyle = col['map-parcel'];
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 1 / s;
+        ctx.beginPath();
+        for (let x = bb.minX - span; x < bb.maxX; x += step) {
+          ctx.moveTo(x, bb.minY);
+          ctx.lineTo(x + span, bb.maxY);
+        }
+        ctx.stroke();
+        ctx.restore();
+        ctx.strokeStyle = col['map-parcel'];
+        ctx.lineWidth = 1 / s;
+        ctx.setLineDash([5 / s, 4 / s]);
+        ctx.stroke(this.skipPath);
+        ctx.setLineDash([]);
+      }
+      // 필지(경지정리 구획) 경계
+      ctx.strokeStyle = col['map-parcel'];
+      ctx.lineWidth = 1 / s;
+      ctx.stroke(this.parcelPath);
+      if (this.mode === 'parcel') {
+        // 필지를 빼는 중: 격자의 남는 자리도 점선으로 보여 준다
+        ctx.setLineDash([2 / s, 3 / s]);
+        ctx.stroke(this.emptyPath);
+        ctx.setLineDash([]);
+      }
+    }
 
     const selStation = this.sel && this.sel.type === 'station' ? this.sel.id : -1;
     const selFeeder = this.sel && this.sel.type === 'feeder' ? this.sel.id : -1;
@@ -351,9 +427,12 @@ export class MapView {
       ctx.lineWidth = 1 / s;
       ctx.stroke(this.tableByStation[selStation]);
     }
-    ctx.strokeStyle = col['ink-2'];
-    ctx.lineWidth = 1.25 / s;
-    ctx.stroke(this.sitePath);
+    // 부지 외곽선. 필지로 나눈 배치에서는 바깥 농로·배수로·둑이 테두리이므로 그리지 않는다
+    if (!this.strips) {
+      ctx.strokeStyle = col['ink-2'];
+      ctx.lineWidth = 1.25 / s;
+      ctx.stroke(this.sitePath);
+    }
     if (L.col) {
       // 같은 도로를 쓰는 내부망 케이블과 겹치지 않게 집전 케이블은 도로 오른쪽·아래로 비켜 그린다.
       worldSpace(COL_SHIFT, COL_SHIFT);
@@ -428,6 +507,7 @@ export class MapView {
     const showLabels = L.labels && !this.static && (s >= 0.28 || r.stations.length <= 24);
     ctx.font = `500 11px ${this.font}`;
     ctx.textBaseline = 'middle';
+    const labelBoxes = []; // 이미 적은 이름표 자리(겹치지 않게 피한다)
     for (const S of r.stations) {
       const px = X(S.x);
       const py = Y(S.y);
@@ -445,11 +525,21 @@ export class MapView {
       }
       if (showLabels) {
         const text = stationName(S.id);
+        // 수배전반 둘이 붙어 있으면(한 둑을 함께 쓰는 이웃 필지 등) 이름이 겹치지 않게 아래·왼쪽으로 비켜 적는다
+        const tw = ctx.measureText(text).width;
+        let lx = px + 9;
+        let ly = py - 8;
+        for (const [dx, dy] of [[9, -8], [9, 8], [-9 - tw, -8], [-9 - tw, 8], [9, -21], [9, 21]]) {
+          lx = px + dx;
+          ly = py + dy;
+          if (!labelBoxes.some((b) => lx < b.x + b.w + 3 && lx + tw + 3 > b.x && Math.abs(ly - b.y) < 12)) break;
+        }
+        labelBoxes.push({ x: lx, y: ly, w: tw });
         ctx.lineWidth = 3;
         ctx.strokeStyle = col.surface;
-        ctx.strokeText(text, px + 9, py - 8);
+        ctx.strokeText(text, lx, ly);
         ctx.fillStyle = col.ink;
-        ctx.fillText(text, px + 9, py - 8);
+        ctx.fillText(text, lx, ly);
       }
     }
     ctx.globalAlpha = 1;
@@ -482,6 +572,13 @@ export class MapView {
     }
 
     if (this.mode === 'site' && this.editPoly) this.renderSiteHandles(ctx, X, Y);
+    if (this.mode === 'parcel' && this.hover && this.hover.type === 'cell') {
+      // 가리킨 필지 자리
+      const c = this.hover.rect;
+      ctx.strokeStyle = col.sel;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(X(c.x0), Y(c.y1), (c.x1 - c.x0) * s, (c.y1 - c.y0) * s);
+    }
     this.renderDecor(ctx, W, H);
   }
 
@@ -604,6 +701,15 @@ export class MapView {
       }
       const [wx, wy] = this.world(x, y);
       for (let hi = 0; hi < this.editHoles.length; hi++) if (pointInPolygon(wx, wy, this.editHoles[hi])) return { type: 'hole', ring: hi };
+      return null;
+    }
+    if (this.mode === 'parcel') {
+      // 필지를 빼는 중: 격자의 자리(놓인 필지 · 빠진 필지 · 남는 자리)만 가리킨다
+      if (!r.site.parcels) return null;
+      const [wx, wy] = this.world(x, y);
+      for (const [state, list] of [['on', r.site.parcels], ['skip', r.site.skipped], ['empty', r.site.empties]]) {
+        for (const c of list) if (wx >= c.x0 && wx <= c.x1 && wy >= c.y0 && wy <= c.y1) return { type: 'cell', k: c.k, j: c.j, state, rect: c };
+      }
       return null;
     }
     if (r.substation && Math.hypot(X(r.substation.x) - x, Y(r.substation.y) - y) <= 12) return { type: 'sub' };
@@ -735,7 +841,8 @@ export class MapView {
       if (g.type === 'station') this.hooks.select({ type: 'station', id: g.id });
       else if (g.type === 'pan') {
         const hit = g.hit;
-        if (hit && hit.type === 'mv') this.hooks.select({ type: 'feeder', id: hit.seg.feeder });
+        if (hit && hit.type === 'cell') this.hooks.toggleParcel(hit.k, hit.j);
+        else if (hit && hit.type === 'mv') this.hooks.select({ type: 'feeder', id: hit.seg.feeder });
         else if (hit && hit.type === 'device') this.hooks.select({ type: 'station', id: this.r.devices[hit.id].station });
         else this.hooks.select(null);
       }
@@ -807,6 +914,9 @@ export class MapView {
   setHover(hit, p) {
     this.hover = hit;
     const tip = this.tip;
+    const wasCell = this._cellHover;
+    this._cellHover = !!(hit && hit.type === 'cell');
+    if (wasCell || this._cellHover) this.draw(); // 가리킨 필지 테두리를 다시 그린다
     if (!hit || !p) {
       tip.hidden = true;
       this.canvas.style.cursor = this.mode === 'site' ? 'crosshair' : '';
@@ -879,6 +989,12 @@ export class MapView {
         row('집전 용량', `${num(r.feeders.reduce((sum, f) => sum + f.kva, 0) / 1000, 1)} MVA`),
         h('div', { class: 'tip-n', text: '끌어서 위치 옮기기' }),
       ];
+    }
+    if (hit.type === 'cell') {
+      const name = `${hit.j + 1}째 줄 ${hit.k + 1}번째 자리`;
+      if (hit.state === 'skip') return [h('div', { class: 'tip-t', text: `빠진 필지 · ${name}` }), h('div', { class: 'tip-n', text: '눌러서 되살리기' })];
+      if (hit.state === 'empty') return [h('div', { class: 'tip-t', text: `남는 자리 · ${name}` }), h('div', { class: 'tip-n', text: '눌러서 미리 빼 두기' })];
+      return [h('div', { class: 'tip-t', text: `필지 · ${name}` }), h('div', { class: 'tip-n', text: '눌러서 빠진 필지로 표시' })];
     }
     if (hit.type === 'vertex') return [h('div', { class: 'tip-n', text: '끌어서 옮기기 · Delete 로 삭제' })];
     if (hit.type === 'mid') return [h('div', { class: 'tip-n', text: '끌어서 꼭짓점 추가' })];

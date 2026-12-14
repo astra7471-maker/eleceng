@@ -73,8 +73,21 @@ export function buildAnchors(p, layout, grouping, unit = null) {
  *   locIndex[s] = 그 노드의 후보 번호(cand 의 인덱스), cost = Σ 스트링 수 × 거리 비용
  * @param knee 이 길이를 넘는 회로에 벌점을 주는 기준(m). 생략하면 거리 합만 본다.
  */
+/**
+ * 필지로 나눈 배치: 수배전반은 필지(발전소)마다 하나이고 그 필지의 기기만 물린다.
+ * 배정은 정해져 있으므로 자리(기기까지 도로망 거리의 합이 가장 작은 후보 지점)만 고른다.
+ */
+function placeStationsByCell(anchors, knee) {
+  const { devices } = anchors;
+  const cells = Array.from(new Set(devices.map((d) => d.cell))).sort((a, b) => a - b);
+  const index = new Map(cells.map((c, i) => [c, i]));
+  const start = Int32Array.from(devices, (d) => index.get(d.cell));
+  return renumber(optimize(anchors, cells.length, start, knee, null, true), anchors);
+}
+
 export function placeStations(p, anchors, knee = Infinity) {
   const { devices } = anchors;
+  if (devices.length && devices[0].cell !== undefined) return placeStationsByCell(anchors, knee);
   const n = devices.length;
   const N = Math.max(1, Math.min(n, p.station.count));
   // 지역 탐색은 출발점에 따라 결과가 달라지므로, 성격이 다른 초기 분할 세 가지에서
@@ -248,8 +261,9 @@ function seedStart(anchors, N, first) {
 /**
  * knee 보다 긴 회로는 전압강하 때문에 굵기가 길이에 비례해 커진다고 보고
  * 비용을 길이의 제곱에 비례하게 매긴다(knee 이하에서는 길이에 비례).
+ * lock 이면 start 의 배정을 그대로 두고 자리만 고른다.
  */
-function optimize(anchors, N, start, knee = Infinity, limits = null) {
+function optimize(anchors, N, start, knee = Infinity, limits = null, lock = false) {
   const { devices, D, cand } = anchors;
   const n = devices.length;
   const nC = cand.length;
@@ -294,9 +308,9 @@ function optimize(anchors, N, start, knee = Infinity, limits = null) {
       }
     }
 
-    // 2) 용량을 지키면서 배정을 고친다: 한 대 옮기기 + 두 대 맞바꾸기.
+    // 2) 용량을 지키면서 배정을 고친다: 한 대 옮기기 + 두 대 맞바꾸기. (lock: 배정이 정해진 경우 건너뛴다)
     let changedAny = false;
-    for (let pass = 0; pass < 80; pass++) {
+    for (let pass = 0; pass < (lock ? 0 : 80); pass++) {
       let changed = false;
       for (let d = 0; d < n; d++) {
         const a = assign[d];

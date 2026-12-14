@@ -167,12 +167,68 @@ try {
   check(resP.export.counts.stations === 80 && resP.export.counts.inverters === 240 && resP.export.station.devMin === 3 && resP.export.station.devMax === 3 && resP.export.station.kwMax === 900, `발전소 80개: 수배전반 80대, 수배전반마다 인버터 3대 (${resP.export.station.kwMax} kW)`);
   check(lockP.count && lockP.tol && /단위 발전소/.test(lockP.title) && lockP.all, `수배전반 수와 편차 허용이 잠기고 모든 안에 적용 ${lockP.count && lockP.tol && lockP.all && /단위 발전소/.test(lockP.title) ? '' : JSON.stringify(lockP)}`);
   check(resP.export.site.perimM > 1000 && resP.export.site.roadGridM > 1000, `도로·둘레 길이를 함께 내보냄 (둘레 ${(resP.export.site.perimM / 1000).toFixed(2)} km, 도로 ${(resP.export.site.roadGridM / 1000).toFixed(2)} km)`);
+  // 나눈 단지는 땅을 필지(경지정리 구획)로 나눠 필지 하나에 발전소 하나씩 놓는다
+  const sx = resP.export.site;
+  check(sx.parcels === 80 && sx.parcelsSkipped === 0 && sx.parcelW > 80 && sx.parcelW < 130 && sx.parcelH > 60 && sx.parcelH <= 156 && sx.parcelTables === 30, `필지 80개에 발전소 하나씩 (필지 ${sx.parcelW.toFixed(0)} × ${sx.parcelH.toFixed(0)} m, 구조물 ${sx.parcelTables}개)`);
+  check(Math.abs(sx.areaM2 - 80 * sx.parcelW * sx.parcelH) < 1 && sx.fenceM > sx.perimM && sx.bundM > 0 && sx.drainM > 0 && sx.roadWidth === 8 && sx.bundWidth === 1 && sx.drainWidth === 4 && sx.parcelMargin === 3, `부지면적은 필지 면적의 합(${(sx.areaM2 / 1e4).toFixed(1)} ha), 울타리 ${(sx.fenceM / 1000).toFixed(1)} km · 둑 ${(sx.bundM / 1000).toFixed(1)} km · 배수로 ${(sx.drainM / 1000).toFixed(1)} km`);
+  const pui = await a.frame.evaluate(() => ({
+    chip: [...document.querySelectorAll('.chip')].some((b) => b.textContent === '필지·둑'),
+    pick: !!document.getElementById('parcel-edit') && !document.getElementById('site-edit'),
+    legend: document.querySelector('.tb-legend').textContent,
+    shown: ['f-layout-parcelMargin', 'f-layout-bundWidth', 'f-layout-farmRoadWidth', 'f-layout-drainWidth'].every((id) => !document.getElementById(id).closest('.f').hidden),
+    hidden: document.getElementById('f-layout-tablesPerBand').closest('.f').hidden && document.getElementById('f-layout-roadWidth').closest('.f').hidden,
+    readout: [...document.querySelectorAll('#sec-site .f-readout')].map((e) => e.textContent).join(' | '),
+  }));
+  check(pui.chip && pui.pick && /둑 1\.0 m/.test(pui.legend) && /농로 8\.0 m/.test(pui.legend) && /배수로 4\.0 m/.test(pui.legend), '배선도에 필지·둑 표시 단추와 필지 빼기 단추, 범례(둑·농로·배수로)가 나옴');
+  check(pui.shown && pui.hidden && /이웃 필지 구조물과의 거리: 둑 쪽 7\.0 m, 농로 쪽 \d+\.\d m, 배수로 쪽 \d+\.\d m \(남북으로는 행 사이 띄움 \d+\.\d m 포함\)/.test(pui.readout), '필지 입력(경계 이격·둑·농로·배수로 폭)이 나오고 격자 도로 입력은 숨음');
+  // 빠진 필지: 배선도에서 필지를 누르면 그 자리가 비고 발전소 수는 그대로, 모든 안에 함께 적용된다
+  const cellPoint = (k, j) =>
+    a.frame.evaluate(([k, j]) => {
+      const r = window.__pv.result;
+      const m = window.__pv.map;
+      const c = [...r.site.parcels, ...r.site.skipped, ...r.site.empties].find((q) => q.k === k && q.j === j);
+      const b = m.canvas.getBoundingClientRect();
+      return { x: b.left + m.ox + ((c.x0 + c.x1) / 2) * m.scale, y: b.top + m.oy - ((c.y0 + c.y1) / 2) * m.scale };
+    }, [k, j]);
+  const clickCell = async (k, j, skipped) => {
+    const pt = await cellPoint(k, j);
+    await a.page.mouse.click(pt.x, pt.y);
+    await a.page.waitForFunction((n) => window.last('result').export.site.parcelsSkipped === n, skipped, { timeout: 30000 });
+  };
+  await a.frame.locator('#parcel-edit').scrollIntoViewIfNeeded();
+  await a.frame.click('#parcel-edit');
+  await clickCell(2, 1, 1);
+  await clickCell(3, 2, 2);
+  const resK = await a.page.evaluate(() => window.last('result'));
+  const skipK = await a.frame.evaluate(() => ({
+    all: window.__pv.state.scenarios.every((sc) => JSON.stringify(sc.params.layout.parcelSkip) === '[[2,1],[3,2]]' && sc.params.layout.parcelCols > 0),
+    gone: window.__pv.result.site.skipped.map((c) => `${c.k},${c.j}`).join(' '),
+    onGone: window.__pv.result.site.parcels.some((c) => (c.k === 2 && c.j === 1) || (c.k === 3 && c.j === 2)),
+    legend: document.querySelector('.tb-legend').textContent,
+    text: document.querySelector('#sec-site .hole-row:not([hidden])').textContent,
+  }));
+  check(resK.export.site.parcelsSkipped === 2 && resK.export.site.parcels === 80 && resK.export.counts.stations === 80 && resK.export.counts.inverters === 240 && resK.export.counts.strings === resP.export.counts.strings, `필지 두 곳을 빼도 발전소 80개·인버터 240대·스트링 수는 그대로`);
+  check(skipK.all && skipK.gone === '2,1 3,2' && !skipK.onGone && /빠진 필지 2/.test(skipK.legend) && /빠진 필지 2곳/.test(skipK.text), `빠진 필지는 모든 안에 함께 적용되고 화면에 표시됨 ${skipK.all ? '' : JSON.stringify(skipK)}`);
+  check(Math.abs(resK.export.site.areaM2 - sx.areaM2) < 1 && resK.export.site.fenceM > sx.fenceM, '빠진 필지가 있어도 부지면적(필지 면적의 합)은 그대로, 울타리는 조금 늚');
+  // 저장은 조금 모아서 보내므로 잠깐 기다린다
+  const savedK = await a.page
+    .waitForFunction(() => window.last('state') && window.last('state').state.scenarios.every((sc) => JSON.stringify(sc.params.layout.parcelSkip) === '[[2,1],[3,2]]'), null, { timeout: 10000 })
+    .then(() => true, () => false);
+  check(savedK, '빠진 필지가 저장 상태에 들어 있음(모든 안)');
+  await clickCell(2, 1, 1); // 다시 누르면 되살아난다
+  await a.frame.click('#parcel-clear');
+  await a.page.waitForFunction(() => window.last('result').export.site.parcelsSkipped === 0, null, { timeout: 30000 });
+  const backK = await a.frame.evaluate(() => window.__pv.state.scenarios.every((sc) => sc.params.layout.parcelSkip.length === 0));
+  check(backK && (await a.page.evaluate(() => window.last('result'))).export.site.parcels === 80, '다시 누르면 되살아나고, 모두 되살리기로 한꺼번에 되돌림');
+  await a.frame.click('#parcel-edit');
+
   // 다시 한 발전소로: 잠금이 풀리고, 수배전반 수는 스테이션 용량에서 다시 잡힌다
   const nResQ = await a.page.evaluate(() => window.count('result'));
   await a.page.evaluate((design) => window.send('design', { design }), { ...DESIGN, dcMWp: 80, gcr: 0.4, inverters: 266, tilt: 30, plants: 0 });
   await a.page.waitForFunction((n) => window.count('result') > n && window.last('result').export.counts.stations < 80, nResQ, { timeout: 30000 });
   const resQ = await a.page.evaluate(() => window.last('result'));
   check(resQ.export.counts.stations === Math.ceil(80000 / 6600) && resQ.export.counts.inverters === 266 && (await a.frame.evaluate(() => !document.getElementById('f-station-count').disabled)), `한 발전소로 돌아가면 수배전반 ${resQ.export.counts.stations}대로 다시 잡히고 잠금이 풀림`);
+  check(resQ.export.site.parcels === 0 && resQ.export.site.fenceM === 0 && (await a.frame.evaluate(() => !!document.getElementById('site-edit') && !document.getElementById('parcel-edit') && document.getElementById('f-layout-parcelMargin').closest('.f').hidden && !document.getElementById('f-layout-tablesPerBand').closest('.f').hidden)), '한 발전소로 돌아가면 필지 배치와 필지 입력이 사라지고 부지 편집이 돌아옴');
   await a.frame.fill('#f-station-count', '12');
   await a.page.waitForFunction(() => window.last('result').export.counts.stations === 12, null, { timeout: 20000 });
 

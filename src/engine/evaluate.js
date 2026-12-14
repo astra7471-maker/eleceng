@@ -140,6 +140,7 @@ export function evaluate(input, cache = null) {
     p.site.mode === 'polygon' ? p.site.holes : null,
     p.site.capToTarget,
     p.layout,
+    p.station.plants,
     p.module.watt,
     p.module.length,
     p.module.width,
@@ -265,6 +266,7 @@ export function evaluate(input, cache = null) {
       kwAc,
       kva,
       station: s,
+      cell: a.cell,
       tables: a.tables,
       vdDc: 0,
       dcLen: 0,
@@ -673,6 +675,13 @@ export function evaluate(input, cache = null) {
   });
 
   // ── 경고 ────────────────────────────────────────────────────────
+  if (layout.parcel && layout.parcel.cap < layout.parcel.need) {
+    const sp = layout.parcel;
+    warnings.push({ level: 'warn', text: `필지 하나에 구조물 ${sp.need}개가 필요한데 가로 ${sp.cols}개 × 세로 ${sp.rows}행 = ${sp.cap}개만 놓을 수 있습니다. 필지 가로·세로를 늘리세요.` });
+  }
+  if (layout.parcels && layout.parcels.length < layout.parcel.N) {
+    warnings.push({ level: 'warn', text: `필지 ${layout.parcel.N}개 가운데 ${layout.parcels.length}개만 놓았습니다. 빠진 필지를 줄이세요.` });
+  }
   if (p.site.mode === 'polygon' && layout.fitTables < layout.targetTables) {
     const fit = (layout.fitTables * dims.tableKwp) / 1000;
     warnings.push({ level: 'warn', text: `부지에 ${fit.toFixed(1)} MWp 만 들어갑니다(목표 ${p.layout.dcMWp} MWp). 부지를 키우거나 행 간격을 줄이세요.` });
@@ -747,9 +756,10 @@ export function evaluate(input, cache = null) {
     }
     boqRows.sort((a, b) => CATEGORY_ORDER.indexOf(a.cat) - CATEGORY_ORDER.indexOf(b.cat) || a.size - b.size || a.parallel - b.parallel);
 
-    const dcKwp = tables.length * dims.tableKwp;
+    // 필지로 나눈 배치는 필지의 마지막 구조물에 스트링이 덜 얹힐 수 있어 스트링 수에서 용량을 잡는다
+    const nStrings = layout.strings != null ? layout.strings : tables.length * p.table.stringsPerTable;
+    const dcKwp = layout.strings != null ? nStrings * dims.stringKwp : tables.length * dims.tableKwp;
     const acKw = o.devices.reduce((s, d) => s + d.kwAc, 0);
-    const nStrings = tables.length * p.table.stringsPerTable;
     const totals = {
       dcKwp,
       acKw,
@@ -822,7 +832,27 @@ export function evaluate(input, cache = null) {
     const tableDev = o.grouping ? o.grouping.tableGroup : new Int32Array(0);
     return {
       params: p,
-      site: { poly: layout.poly, holes: layout.holes, bbox: layout.bbox, area: layout.area, roadsV: layout.roadsV, roadsH: layout.roadsH, roadGrid: o.roads ? o.roads.grid : 0, perim: o.roads ? o.roads.perim : 0 },
+      site: {
+        poly: layout.poly,
+        holes: layout.holes,
+        bbox: layout.bbox,
+        area: layout.area,
+        roadsV: layout.roadsV,
+        roadsH: layout.roadsH,
+        roadGrid: o.roads ? o.roads.grid : 0,
+        perim: o.roads ? o.roads.perim : 0,
+        // 필지로 나눈 배치: 필지 사각형(어느 수배전반의 것인지 포함) · 빠진 필지 · 격자의 남는 자리 · 필지 크기 ·
+        // 필지 사이 틈(둑·농로·배수로)의 위치와 폭 · 종류별 길이 합 · 울타리 길이. 아니면 parcels 가 null
+        parcels: layout.parcels ? parcelsWithStation(layout.parcels, o.devices) : null,
+        skipped: layout.skipped || [],
+        empties: layout.empties || [],
+        parcel: layout.parcel || null,
+        grid: layout.parcels ? { cols: layout.nBands, rows: layout.nBlocks } : null,
+        stripsV: layout.stripsV || null,
+        stripsH: layout.stripsH || null,
+        stripLen: layout.stripLen || null,
+        fence: layout.fence || 0,
+      },
       dims,
       tables,
       tableDev,
@@ -853,6 +883,13 @@ export function evaluate(input, cache = null) {
       ms: Date.now() - t0,
     };
   }
+}
+
+/** 필지마다 그 필지의 발전소(수배전반) 번호를 붙인다 */
+function parcelsWithStation(parcels, devices) {
+  const st = new Map();
+  for (const d of devices) if (d.cell !== undefined && !st.has(d.cell)) st.set(d.cell, d.station);
+  return parcels.map((c) => ({ id: c.id, k: c.k, j: c.j, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, tables: c.tables, station: st.has(c.id) ? st.get(c.id) : -1 }));
 }
 
 /** 비교표·스윕·최적화에 쓰는 한 줄 요약 */

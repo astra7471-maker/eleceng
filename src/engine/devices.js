@@ -8,6 +8,8 @@ export const ROAD_KINDS = ['perim', 'v', 'h'];
 /**
  * 외곽(부지 경계) + 제외 구역 둘레 + 남북 도로 + 동서 도로로 이루어진 그래프.
  * 도로는 부지 안쪽이면서 제외 구역 바깥인 구간에만 놓이고, 끝은 경계나 제외 구역 둘레에 이어진다.
+ * layout.roadCutsV / roadCutsH 가 있으면(도로와 같은 차례의 [시작, 끝] 구간 목록) 그 구간에는 도로를 놓지 않는다.
+ * 끊긴 끝은 그 자리를 가로지르는 도로에 이어진다.
  */
 export function buildNetwork(layout) {
   const net = new RoadNet();
@@ -53,24 +55,64 @@ export function buildNetwork(layout) {
     return out;
   };
 
-  const vLines = [];
-  for (const x of layout.roadsV) {
-    for (const { a, b } of spans(scanY, x)) {
-      const li = net.addLine(x, a.v, x, b.v, 'v', onEdge(a, x, a.v), onEdge(b, x, b.v));
-      vLines.push({ li, x, y0: a.v, y1: b.v });
+  // [lo, hi] 에서 끊는 구간을 덜어 낸 조각들: [시작, 끝, 시작이 끊긴 자리인가, 끝이 끊긴 자리인가]
+  const pieces = (lo, hi, cuts) => {
+    if (!cuts || !cuts.length) return [[lo, hi, false, false]];
+    const list = cuts
+      .map(([a, b]) => [Math.max(lo, a), Math.min(hi, b)])
+      .filter(([a, b]) => b - a > NODE_TOL)
+      .sort((p, q) => p[0] - q[0]);
+    const out = [];
+    let at = lo;
+    let cutStart = false;
+    for (const [a, b] of list) {
+      if (a - at > NODE_TOL) out.push([at, a, cutStart, true]);
+      if (b > at) {
+        at = b;
+        cutStart = true;
+      }
     }
-  }
-  for (const y of layout.roadsH) {
+    if (hi - at > NODE_TOL) out.push([at, hi, cutStart, false]);
+    return out;
+  };
+  const ends = (li, c0, c1) => {
+    const pts = net.lines[li].pts;
+    return { n0: c0 ? pts[0].id : -1, n1: c1 ? pts[pts.length - 1].id : -1 };
+  };
+
+  const vLines = [];
+  layout.roadsV.forEach((x, i) => {
+    const cuts = layout.roadCutsV ? layout.roadCutsV[i] : null;
+    for (const { a, b } of spans(scanY, x)) {
+      for (const [y0, y1, c0, c1] of pieces(a.v, b.v, cuts)) {
+        const li = net.addLine(x, y0, x, y1, 'v', c0 ? -1 : onEdge(a, x, a.v), c1 ? -1 : onEdge(b, x, b.v));
+        vLines.push({ li, x, y0, y1, ...ends(li, c0, c1) });
+      }
+    }
+  });
+  layout.roadsH.forEach((y, i) => {
+    const cuts = layout.roadCutsH ? layout.roadCutsH[i] : null;
     for (const { a, b } of spans(scanX, y)) {
-      const li = net.addLine(a.v, y, b.v, y, 'h', onEdge(a, a.v, y), onEdge(b, b.v, y));
-      for (const V of vLines) {
-        if (V.x > a.v + NODE_TOL && V.x < b.v - NODE_TOL && y > V.y0 + NODE_TOL && y < V.y1 - NODE_TOL) {
-          const id = net.attach(V.li, y - V.y0);
-          net.attach(li, V.x - a.v, id);
+      for (const [x0, x1, c0, c1] of pieces(a.v, b.v, cuts)) {
+        const li = net.addLine(x0, y, x1, y, 'h', c0 ? -1 : onEdge(a, a.v, y), c1 ? -1 : onEdge(b, b.v, y));
+        const H = ends(li, c0, c1);
+        for (const V of vLines) {
+          const inX = V.x > x0 + NODE_TOL && V.x < x1 - NODE_TOL;
+          const inY = y > V.y0 + NODE_TOL && y < V.y1 - NODE_TOL;
+          if (inX && inY) {
+            const id = net.attach(V.li, y - V.y0);
+            net.attach(li, V.x - x0, id);
+            continue;
+          }
+          // 끊긴 남북 선의 끝이 이 동서 선 위에 있거나, 끊긴 동서 선의 끝이 그 남북 선 위에 있으면 거기서 잇는다
+          const vEnd = V.n0 >= 0 && Math.abs(y - V.y0) <= NODE_TOL ? V.n0 : V.n1 >= 0 && Math.abs(y - V.y1) <= NODE_TOL ? V.n1 : -1;
+          const hEnd = H.n0 >= 0 && Math.abs(V.x - x0) <= NODE_TOL ? H.n0 : H.n1 >= 0 && Math.abs(V.x - x1) <= NODE_TOL ? H.n1 : -1;
+          if (inX && vEnd >= 0) net.attach(li, V.x - x0, vEnd);
+          else if (inY && hEnd >= 0) net.attach(V.li, y - V.y0, hEnd);
         }
       }
     }
-  }
+  });
   return net;
 }
 
@@ -159,7 +201,9 @@ export function placeDevices(p, layout, grouping, net, unit = null) {
     }
     const T = tables[best];
     const access = rowAccess(crossAt(T.y), T.x0, T.x1);
-    const side = Math.abs(g.cx - access.west.x) <= Math.abs(g.cx - access.east.x) ? access.west : access.east;
+    // 필지로 나눈 배치: 한 필지의 기기는 모두 같은 쪽 둑에 두고, 이웃한 두 필지가 한 둑을 함께 쓰게 한다
+    // (짝수 번째 필지는 동쪽 둑, 홀수 번째는 서쪽 둑). 그래야 기기와 수배전반이 한 줄에 모여 저압 케이블과 트렌치가 짧다.
+    const side = g.cell !== undefined ? (T.band % 2 === 0 ? access.east : access.west) : Math.abs(g.cx - access.west.x) <= Math.abs(g.cx - access.east.x) ? access.west : access.east;
     const xCenter = Math.abs(g.cx - T.x0) <= Math.abs(g.cx - T.x1) ? T.x0 : T.x1;
     let x;
     if (mode === 'center') x = xCenter;
@@ -186,7 +230,7 @@ export function placeDevices(p, layout, grouping, net, unit = null) {
       }
       node = net.attach(row.li, x - row.x0);
     }
-    devices.push({ id: g.id, x, y: T.y, rx, li, node, strings: g.strings, tables: g.tables });
+    devices.push({ id: g.id, x, y: T.y, rx, li, node, strings: g.strings, tables: g.tables, cell: g.cell });
   }
   return { devices, crossAt };
 }

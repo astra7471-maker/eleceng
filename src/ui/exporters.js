@@ -38,6 +38,10 @@ export function toDxf(r, full = true) {
   const LAYERS = [
     ['SITE', 7],
     ['ROAD', 8],
+    ['PARCEL', 32],
+    ['PARCEL_OUT', 8],
+    ['BUND', 42],
+    ['DRAIN', 140],
     ['TABLE', 9],
     ['DC', 5],
     ['COLLECTOR', 30],
@@ -95,8 +99,27 @@ export function toDxf(r, full = true) {
     }
   }
   const bb = r.site.bbox;
-  for (const x of r.site.roadsV) line('ROAD', x, bb.minY, x, bb.maxY);
-  for (const y of r.site.roadsH) line('ROAD', bb.minX, y, bb.maxX, y);
+  if (r.site.parcels) {
+    // 필지로 나눈 배치: 필지 사이 틈(둑·농로·배수로)은 양쪽 가장자리 선으로, 필지는 사각형으로, 빠진 필지는 사각형에 X 표로
+    const layerOf = { bund: 'BUND', road: 'ROAD', drain: 'DRAIN' };
+    for (const g of r.site.stripsV) for (const x of g.w > 0 ? [g.at - g.w / 2, g.at + g.w / 2] : [g.at]) line(layerOf[g.kind], x, bb.minY, x, bb.maxY);
+    for (const g of r.site.stripsH) for (const y of g.w > 0 ? [g.at - g.w / 2, g.at + g.w / 2] : [g.at]) line(layerOf[g.kind], bb.minX, y, bb.maxX, y);
+    const rect = (layer, c) => {
+      line(layer, c.x0, c.y0, c.x1, c.y0);
+      line(layer, c.x1, c.y0, c.x1, c.y1);
+      line(layer, c.x1, c.y1, c.x0, c.y1);
+      line(layer, c.x0, c.y1, c.x0, c.y0);
+    };
+    for (const c of r.site.parcels) rect('PARCEL', c);
+    for (const c of r.site.skipped) {
+      rect('PARCEL_OUT', c);
+      line('PARCEL_OUT', c.x0, c.y0, c.x1, c.y1);
+      line('PARCEL_OUT', c.x0, c.y1, c.x1, c.y0);
+    }
+  } else {
+    for (const x of r.site.roadsV) line('ROAD', x, bb.minY, x, bb.maxY);
+    for (const y of r.site.roadsH) line('ROAD', bb.minX, y, bb.maxX, y);
+  }
 
   if (full) {
     const hd = r.dims.tableDepth / 2;

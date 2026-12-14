@@ -29,6 +29,10 @@
   --map-bg: #e4e8eb;
   --map-site: #f8f9f9;
   --map-road: #e3e7ea;
+  --map-farm: #d2ccbb;
+  --map-bund: #b89c68;
+  --map-drain: #a9c3d6;
+  --map-parcel: #8a7a55;
   --table: #cdd4da;
   --zone-1: #c8d2dc;
   --zone-2: #ddd5c3;
@@ -69,6 +73,10 @@
     --map-bg: #0e1215;
     --map-site: #171c20;
     --map-road: #20272d;
+    --map-farm: #45413a;
+    --map-bund: #6b5632;
+    --map-drain: #2c4658;
+    --map-parcel: #9a8a62;
     --table: #2f3942;
     --zone-1: #2c3742;
     --zone-2: #3c372b;
@@ -106,6 +114,10 @@
   --map-bg: #0e1215;
   --map-site: #171c20;
   --map-road: #20272d;
+  --map-farm: #45413a;
+  --map-bund: #6b5632;
+  --map-drain: #2c4658;
+  --map-parcel: #9a8a62;
   --table: #2f3942;
   --zone-1: #2c3742;
   --zone-2: #3c372b;
@@ -916,6 +928,18 @@ input[type='range'] {
   width: 5px;
   height: 5px;
   background: var(--ink-2);
+}
+/* 필지로 나눈 배치의 범례: 둑·농로·배수로 띠와 빠진 필지 */
+.mk.band {
+  width: 14px;
+  height: 6px;
+  outline: 1px solid var(--line-2);
+}
+.mk.gone {
+  width: 12px;
+  height: 9px;
+  outline: 1px dashed var(--map-parcel);
+  background: repeating-linear-gradient(135deg, transparent 0 2px, var(--map-parcel) 2px 3px);
 }
 .tb-cells {
   display: flex;

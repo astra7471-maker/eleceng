@@ -256,6 +256,8 @@ export function hostExport(r) {
   const kvaSum = r.stations.reduce((s, S) => s + S.kva, 0);
   const hv = mvClassOf(p.mv.voltageKv).id === '33';
   const d = r.dims;
+  const sl = r.site.parcels ? r.site.stripLen : null; // 필지 사이 틈의 종류별 길이
+  const sp = r.site.parcels ? r.site.parcel : null;
   return {
     v: 1,
     name: p.name,
@@ -273,13 +275,27 @@ export function hostExport(r) {
     site: {
       mode: p.site.mode,
       areaM2: r.site.area,
-      arrayM2: d ? t.nTables * d.tableLen * p.layout.rowPitch : 0,
+      arrayM2: d ? (t.nStrings / p.table.stringsPerTable) * d.tableLen * p.layout.rowPitch : 0,
       rowPitch: p.layout.rowPitch,
       gcr: d ? d.gcr : 0,
       // 도로: 남북·동서 도로(부지 안쪽 구간)의 길이 합과 부지 둘레(외곽 도로·울타리). 도로 폭은 layout.roadWidth
-      roadGridM: r.site.roadGrid || 0,
+      // 필지로 나눈 배치에서는 필지 사이 농로만 도로로 세고, 둑과 배수로는 bundM·drainM 으로 따로 준다
+      roadGridM: (sl ? sl.road : r.site.roadGrid) || 0,
+      bundM: sl ? sl.bund : 0,
+      drainM: sl ? sl.drain : 0,
       perimM: r.site.perim || 0,
-      roadWidth: p.layout.roadWidth,
+      roadWidth: sl ? p.layout.farmRoadWidth : p.layout.roadWidth,
+      // 필지(경지정리 구획)로 나눈 배치: 필지 수 · 빠진 필지 수 · 필지 크기(m)와 구조물 수 · 경계 이격과 틈의 폭 ·
+      // 울타리 길이(둑으로만 나뉜 이웃 필지는 한 울타리로 묶고, 농로·배수로로 갈린 묶음마다 두른다). areaM2 는 필지 면적의 합이다. 아니면 모두 0
+      parcels: r.site.parcels ? r.site.parcels.length : 0,
+      parcelsSkipped: r.site.parcels ? r.site.skipped.length : 0,
+      parcelW: sp ? sp.w : 0,
+      parcelH: sp ? sp.h : 0,
+      parcelTables: sp ? sp.per : 0,
+      parcelMargin: sp ? sp.margin : 0,
+      bundWidth: sp ? sp.bund : 0,
+      drainWidth: sp ? sp.drain : 0,
+      fenceM: r.site.parcels ? r.site.fence : 0,
     },
     inverter: { type: p.inverter.type, ratedKw: p.inverter.ratedKw, placement: p.inverter.placement },
     capacity: { dcKwp: t.dcKwp, acKw: t.acKw, targetKwp: t.targetKwp, areaHa: t.areaHa },

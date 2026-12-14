@@ -21,6 +21,22 @@ export const DEFAULT_PARAMS = {
     tablesPerBand: 10, // 남북 도로 사이 테이블 수
     rowsPerBlock: 20, // 동서 도로 사이 행 수
     roadWidth: 5,
+    // 단위 발전소로 나눈 단지(station.plants > 0)에서 땅을 경지정리 필지(사각형)로 나눠 필지 하나에 발전소 하나씩 놓을지.
+    // 자동 직사각형 부지에서만 쓴다. 필지 안의 어레이는 parcelTables(가로 구조물 수) × parcelRows(세로 행 수)이고,
+    // 필지 크기는 거기에 경계 이격(parcelMargin)을 사방으로 더한 것이다. 둘 다 0 이면 자동:
+    // 가로 약 100 m 에서 시작해 세로가 150 m 를 넘지 않게 가로를 늘리고(경구의 장변 100~150 m, KDS 67 50 10), 세로는 발전소 하나의 구조물이 다 들어가게 잡는다.
+    // 필지 사이에는, 농로·수로가 뻗은 방향(parcelRoads)으로 농로(+용수로)와 배수로가 번갈아 놓이고 다른 방향으로는 둑이 놓인다.
+    // 기본 폭의 근거: 지선농도 차도 5 m + 길어깨 0.75 m × 2 (KDS 67 35 10) + 용수로 ≈ 8 m. 배수로·둑 폭은 기준에 숫자가 없어 어림값이다.
+    parcel: true,
+    parcelTables: 0, // 필지 가로: 구조물 수 (0 = 자동)
+    parcelRows: 0, // 필지 세로: 행 수 (0 = 자동)
+    parcelMargin: 3, // 필지 경계 ~ 어레이 이격 (울타리·점검 통로) (m)
+    bundWidth: 1, // 이웃 필지 사이 둑(논두렁) 폭 (m)
+    farmRoadWidth: 8, // 농로(+용수로) 폭 (m)
+    drainWidth: 4, // 배수로 폭 (m)
+    parcelRoads: 'ew', // 농로·수로가 뻗은 방향: 'ew' 동서 | 'ns' 남북
+    parcelCols: 0, // 가로로 늘어놓는 필지 수 (0 = 부지 가로세로비에 맞춤)
+    parcelSkip: [], // 빠진 필지(확보하지 못한 땅)의 격자 자리 [열, 행] 목록. 발전소는 이 자리를 건너뛰고 놓인다
     setback: 8, // 부지 경계 ~ 어레이 이격 (외곽 도로 포함)
     tilt: 20,
   },
@@ -160,6 +176,13 @@ const LIMITS = {
   'layout.tablesPerBand': [1, 60],
   'layout.rowsPerBlock': [1, 200],
   'layout.roadWidth': [0, 30],
+  'layout.bundWidth': [0, 30],
+  'layout.parcelMargin': [0, 30],
+  'layout.farmRoadWidth': [0, 40],
+  'layout.drainWidth': [0, 40],
+  'layout.parcelCols': [0, 400],
+  'layout.parcelTables': [0, 60],
+  'layout.parcelRows': [0, 200],
   'layout.setback': [0, 100],
   'layout.tilt': [0, 60],
   'module.watt': [50, 1000],
@@ -268,6 +291,24 @@ function clampNum(v, lo, hi, fallback) {
   return n < lo ? lo : n > hi ? hi : n;
 }
 
+/** 빠진 필지 목록을 [열, 행] 정수 쌍으로 다듬는다(겹친 것은 하나로, 많아도 2,000개까지) */
+export function cleanCells(list) {
+  const out = [];
+  const seen = new Set();
+  for (const q of Array.isArray(list) ? list : []) {
+    if (!Array.isArray(q) || q.length < 2) continue;
+    const k = Math.round(Number(q[0]));
+    const j = Math.round(Number(q[1]));
+    if (!(k >= 0 && k < 400 && j >= 0 && j < 2000)) continue;
+    const key = `${k},${j}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push([k, j]);
+    if (out.length >= 2000) break;
+  }
+  return out;
+}
+
 export const PARAMS_VERSION = 3;
 
 /**
@@ -311,6 +352,10 @@ export function normalizeParams(input) {
     c.maxSizes = Math.round(c.maxSizes);
   }
   for (const k of ['tablesPerBand', 'rowsPerBlock']) p.layout[k] = Math.round(p.layout[k]);
+  p.layout.parcel = p.layout.parcel !== false;
+  for (const k of ['parcelCols', 'parcelTables', 'parcelRows']) p.layout[k] = Math.round(p.layout[k]);
+  p.layout.parcelRoads = p.layout.parcelRoads === 'ns' ? 'ns' : 'ew';
+  p.layout.parcelSkip = cleanCells(p.layout.parcelSkip);
   for (const k of ['modulesPerString', 'stringsPerTable', 'tiers']) p.table[k] = Math.round(p.table[k]);
   p.inverter.combinerStrings = Math.round(p.inverter.combinerStrings);
   p.inverter.count = Math.round(p.inverter.count);

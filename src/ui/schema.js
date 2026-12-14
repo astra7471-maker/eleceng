@@ -1,9 +1,11 @@
 // 입력 패널 정의. 각 항목의 path 는 시나리오 파라미터의 경로다.
 
-import { CABLE_FAMILIES, MV_CLASSES, familiesFor, familyOf, mvClassOf, mvName, setMvVoltage } from '../engine/index.js';
+import { CABLE_FAMILIES, MV_CLASSES, familiesFor, familyOf, mvClassOf, mvName, parcelMode, setMvVoltage } from '../engine/index.js';
 import { num } from './dom.js';
 
 const isCentral = (p) => p.inverter.type === 'central';
+// 단위 발전소로 나눈 단지이고 부지가 자동 직사각형일 때(필지로 나눠 배치할 수 있는 경우)
+const splitSite = (p) => p.station.plants > 0 && p.site.mode !== 'polygon';
 const atStation = (p) => !isCentral(p) && p.inverter.placement === 'station';
 const kvOf = (p) => mvName(p.mv.voltageKv);
 const is33 = (p) => mvClassOf(p.mv.voltageKv).id === '33';
@@ -70,9 +72,42 @@ export const SECTIONS = [
       { path: 'site.capToTarget', label: '목표 용량까지만 배치', type: 'check', show: (p) => p.site.mode === 'polygon' },
       { path: 'layout.dcMWp', label: 'DC 용량', unit: 'MWp', step: 5 },
       { path: 'layout.rowPitch', label: '행 간격(피치)', unit: 'm', step: 0.1 },
-      { path: 'layout.tablesPerBand', label: '남북 도로 사이 구조물', unit: '개', step: 1, hint: '남북 방향 관리도로 사이에 동서로 놓이는 구조물 수. 도로 간격을 정합니다.' },
-      { path: 'layout.rowsPerBlock', label: '동서 도로 사이 행', unit: '행', step: 1 },
-      { type: 'readout', text: (p, r) => `구조물 ${num(r.dims.tableLen, 1)} × ${num(r.dims.tableDepth, 1)} m · ${num(r.dims.tableKwp, 1)} kWp · 남북 도로 간격 ${num(r.dims.bandW + p.layout.roadWidth, 0)} m · ${num(r.totals.mwpPerHa, 2)} MWp/ha` },
+      { path: 'layout.tablesPerBand', label: '남북 도로 사이 구조물', unit: '개', step: 1, show: (p) => !parcelMode(p), hint: '남북 방향 관리도로 사이에 동서로 놓이는 구조물 수. 도로 간격을 정합니다.' },
+      { path: 'layout.rowsPerBlock', label: '동서 도로 사이 행', unit: '행', step: 1, show: (p) => !parcelMode(p) },
+      {
+        type: 'readout',
+        text: (p, r) => {
+          const base = `구조물 ${num(r.dims.tableLen, 1)} × ${num(r.dims.tableDepth, 1)} m · ${num(r.dims.tableKwp, 1)} kWp`;
+          if (r.site.parcels) return `${base} · ${num(r.totals.mwpPerHa, 2)} MWp/ha (필지 면적 기준)`;
+          return `${base} · 남북 도로 간격 ${num(r.dims.bandW + p.layout.roadWidth, 0)} m · ${num(r.totals.mwpPerHa, 2)} MWp/ha`;
+        },
+      },
+      // 단위 발전소로 나눈 단지: 땅을 경지정리 필지로 나눠 필지 하나에 발전소 하나씩
+      { type: 'group', label: '필지 (경지정리 구획)', show: (p) => splitSite(p) },
+      { path: 'layout.parcel', label: '필지마다 발전소 하나씩 배치', type: 'check', show: (p) => splitSite(p) },
+      { path: 'layout.parcelTables', label: '필지 가로 (구조물 수 · 0 = 자동)', unit: '개', step: 1, show: (p) => parcelMode(p), hint: '필지 하나에 동서로 놓는 구조물 수. 0 이면 가로 약 100 m 에서 시작해 세로가 150 m 를 넘지 않게 잡습니다(경지정리 구획의 긴 변 100~150 m).' },
+      { path: 'layout.parcelRows', label: '필지 세로 (행 수 · 0 = 자동)', unit: '행', step: 1, show: (p) => parcelMode(p), hint: '필지 하나에 남북으로 놓는 행 수. 0 이면 발전소 하나의 구조물이 다 들어가는 만큼 잡습니다.' },
+      { path: 'layout.parcelMargin', label: '필지 경계 이격', unit: 'm', step: 0.5, show: (p) => parcelMode(p), hint: '필지 경계에서 어레이 구역까지. 울타리와 점검 통로 자리입니다. 남북으로는 행 사이 띄움의 절반만큼 구조물이 더 안쪽에 놓입니다.' },
+      { path: 'layout.parcelRoads', label: '농로·수로 방향', type: 'seg', options: [{ v: 'ew', label: '동서' }, { v: 'ns', label: '남북' }], show: (p) => parcelMode(p), hint: '농로와 용·배수로가 뻗은 방향. 필지의 한쪽 끝은 농로(+용수로), 반대쪽 끝은 배수로에 닿고, 나머지 두 변은 이웃 필지와 둑으로 나뉩니다.' },
+      { path: 'layout.farmRoadWidth', label: '농로(+용수로) 폭', unit: 'm', step: 0.5, show: (p) => parcelMode(p), hint: '필지 사이 농로와 그 옆 용수로를 더한 폭. 기본 8 m = 지선농도 차도 5 m + 길어깨 0.75 m × 2(KDS 67 35 10) + 용수로 약 1.5 m.' },
+      { path: 'layout.drainWidth', label: '배수로 폭', unit: 'm', step: 0.5, show: (p) => parcelMode(p), hint: '농로 반대쪽 끝의 배수로 폭. 설계기준에 정해진 숫자가 없어 어림값(4 m)이 기본입니다. 현장 값으로 고치세요.' },
+      { path: 'layout.bundWidth', label: '둑 폭', unit: 'm', step: 0.5, show: (p) => parcelMode(p), hint: '이웃 필지 사이의 둑(논두렁). 설계기준에 정해진 숫자가 없어 어림값(1 m)이 기본입니다.' },
+      { path: 'layout.parcelCols', label: '가로로 놓는 필지 수 (0 = 자동)', unit: '개', step: 1, show: (p) => parcelMode(p), hint: '한 줄에 동서로 늘어놓는 필지 수. 0 이면 부지 가로세로비에 맞춥니다.' },
+      { type: 'custom', id: 'parcelSkip' },
+      {
+        type: 'readout',
+        show: (p) => parcelMode(p),
+        text: (p, r) => {
+          const sp = r.site.parcel;
+          if (!sp) return '';
+          // 구조물 끝에서 이웃 필지 구조물 끝까지: 남북으로 이웃한 쪽은 행 사이 띄움(행 간격 − 구조물 깊이)이 더해진다
+          const ns = sp.rowGap || 0;
+          const gapRoad = 2 * sp.margin + sp.road + (sp.roadsNS ? 0 : ns);
+          const gapDrain = 2 * sp.margin + sp.drain + (sp.roadsNS ? 0 : ns);
+          const gapBund = 2 * sp.margin + sp.bund + (sp.roadsNS ? ns : 0);
+          return `필지 ${num(sp.w, 0)} × ${num(sp.h, 0)} m (${num((sp.w * sp.h) / 1e4, 2)} ha) · 구조물 가로 ${num(sp.cols)}개 × 세로 ${num(sp.rows)}행 가운데 ${num(sp.per)}개 · 이웃 필지 구조물과의 거리: 둑 쪽 ${num(gapBund, 1)} m, 농로 쪽 ${num(gapRoad, 1)} m, 배수로 쪽 ${num(gapDrain, 1)} m (남북으로는 행 사이 띄움 ${num(ns, 1)} m 포함)`;
+        },
+      },
       { type: 'group', label: '모듈', adv: true },
       { path: 'module.watt', label: '모듈 출력', unit: 'W', step: 5, adv: true },
       { path: 'module.length', label: '모듈 길이', unit: 'm', step: 0.001, adv: true },
@@ -87,8 +122,8 @@ export const SECTIONS = [
       { path: 'table.orientation', label: '모듈 방향', type: 'select', options: [{ v: 'portrait', label: '세로' }, { v: 'landscape', label: '가로' }], adv: true },
       { path: 'layout.tilt', label: '경사각', unit: '°', step: 1, adv: true },
       { path: 'layout.tableGap', label: '구조물 사이 간격', unit: 'm', step: 0.1, adv: true },
-      { path: 'layout.roadWidth', label: '도로 폭', unit: 'm', step: 0.5, adv: true },
-      { path: 'layout.setback', label: '경계 이격', unit: 'm', step: 1, adv: true, hint: '부지 경계에서 어레이까지. 외곽 도로와 울타리 여유를 포함합니다.' },
+      { path: 'layout.roadWidth', label: '도로 폭', unit: 'm', step: 0.5, adv: true, show: (p) => !parcelMode(p) },
+      { path: 'layout.setback', label: '경계 이격', unit: 'm', step: 1, adv: true, show: (p) => !parcelMode(p), hint: '부지 경계에서 어레이까지. 외곽 도로와 울타리 여유를 포함합니다.' },
     ],
   },
   {
