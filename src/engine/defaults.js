@@ -41,6 +41,8 @@ export const DEFAULT_PARAMS = {
     balanceTol: 10, // 수배전반 사이 용량 편차 허용 (%)
     lvAtStation: 15, // 인버터를 수배전반 옆에 모을 때 인버터~변압기 저압 길이 (m)
     overrides: {}, // { 번호: [x, y] } 수동 위치
+    // 단위 발전소로 나눈 단지: 수배전반 수 = 발전소 수이고 수배전반마다 기기 수가 같다(바깥 프로그램이 정한다). 아니면 0
+    plants: 0,
   },
   mv: {
     voltageKv: 22.9, // 내부망(집전선로) 전압: 22.9 또는 33. 바꿀 때는 setMvVoltage() 를 쓴다
@@ -176,6 +178,7 @@ const LIMITS = {
   'inverter.combinerStrings': [4, 64],
   'inverter.count': [0, 100000],
   'station.count': [1, 400],
+  'station.plants': [0, 400],
   'station.balanceTol': [0, 50],
   'station.lvAtStation': [0, 200],
   'mv.voltageKv': [3, 66],
@@ -312,6 +315,7 @@ export function normalizeParams(input) {
   p.inverter.combinerStrings = Math.round(p.inverter.combinerStrings);
   p.inverter.count = Math.round(p.inverter.count);
   p.station.count = Math.round(p.station.count);
+  p.station.plants = Math.round(p.station.plants);
   if (p.inverter.maxKva < p.inverter.ratedKw) p.inverter.maxKva = p.inverter.ratedKw;
   if (!['center', 'roadside', 'station', 'auto'].includes(p.inverter.placement)) p.inverter.placement = 'roadside';
   if (p.inverter.type === 'central' && p.inverter.placement === 'station') p.inverter.placement = 'roadside';

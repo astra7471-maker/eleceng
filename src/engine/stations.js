@@ -6,6 +6,22 @@
 import { buildNetwork, placeDevices, ROAD_KINDS } from './devices.js';
 
 const MAX_CANDIDATES = 900;
+const CANDIDATE_STEP = 25; // 도로를 따라 수배전반 후보 지점을 두는 간격 (m)
+
+/**
+ * 도로(외곽 포함)를 따라 일정 간격으로 수배전반 후보 지점을 만든다.
+ * 기존 노드(교차점·기기가 붙은 자리)만 후보로 쓰면, 수배전반이 많은 단지(1~2 MW 단위로 나눈 단지 등)에서
+ * 후보가 모자라 같은 자리를 고른 수배전반이 먼 곳으로 밀려나 저압 케이블이 크게 늘어난다.
+ */
+function addRoadCandidates(net, step) {
+  const n = net.lines.length;
+  for (let li = 0; li < n; li++) {
+    const L = net.lines[li];
+    if (!ROAD_KINDS.includes(L.kind) || !(L.len > step * 1.5)) continue;
+    const k = Math.round(L.len / step);
+    for (let i = 1; i < k; i++) net.attach(li, (L.len * i) / k);
+  }
+}
 
 /** 후보 지점이 너무 많으면 격자 칸마다 하나씩만 남긴다. */
 function thinCandidates(net, nodes, max) {
@@ -29,6 +45,7 @@ function thinCandidates(net, nodes, max) {
 export function buildAnchors(p, layout, grouping, unit = null) {
   const net = buildNetwork(layout);
   const { devices, crossAt } = placeDevices(p, layout, grouping, net, unit);
+  addRoadCandidates(net, CANDIDATE_STEP);
   const cand = thinCandidates(net, net.nodesOn(ROAD_KINDS), MAX_CANDIDATES);
   const n = devices.length;
   const nC = cand.length;
@@ -62,7 +79,8 @@ export function placeStations(p, anchors, knee = Infinity) {
   const N = Math.max(1, Math.min(n, p.station.count));
   // 지역 탐색은 출발점에 따라 결과가 달라지므로, 성격이 다른 초기 분할 세 가지에서
   // 각각 출발해 가장 좋은 것을 쓴다.
-  const limits = sizeLimits(n, N, (p.station.balanceTol || 0) / 100);
+  // 단위 발전소로 나눈 단지는 발전소(수배전반)마다 기기 수가 같아야 하므로 편차를 허용하지 않는다
+  const limits = sizeLimits(n, N, p.station.plants > 0 ? 0 : (p.station.balanceTol || 0) / 100);
   const starts = [chunkStart(n, N, null), chunkStart(n, N, roadOrder(devices)), bisectStart(devices, N)];
   if (N > 1 && n <= 1200) {
     // 서로 멀리 떨어진 기기에서 씨앗을 뽑는 분할을 모서리·중앙 다섯 군데에서 시작해 본다.

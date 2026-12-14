@@ -119,10 +119,17 @@ export const SECTIONS = [
       { path: 'inverter.dcAcRatio', label: 'DC/AC 비', step: 0.01 },
       {
         type: 'readout',
-        text: (p, r) =>
-          isCentral(p)
-            ? `접속반 1대에 스트링 ${num(r.stringsPerDevice)}개 · 단지 AC ${num(r.totals.acKw / 1000, 1)} MW`
-            : `인버터 1대에 스트링 ${num(r.stringsPerDevice)}개 (${num(r.stringsPerDevice * r.dims.stringKwp, 0)} kWp) · 단지 AC ${num(r.totals.acKw / 1000, 1)} MW · 실제 DC/AC ${num(r.totals.dcAcRatio, 2)}`,
+        text: (p, r) => {
+          // 기기마다 물린 스트링 수는 고르게 나눠도 하나쯤 다를 수 있으므로 범위로 보여 준다
+          const per = r.devices.map((d) => d.strings);
+          const lo = per.length ? Math.min(...per) : r.stringsPerDevice;
+          const hi = per.length ? Math.max(...per) : r.stringsPerDevice;
+          const each = lo === hi ? `${num(hi)}개` : `${num(lo)}~${num(hi)}개`;
+          const kwp = lo === hi ? `${num(hi * r.dims.stringKwp, 0)} kWp` : `${num(lo * r.dims.stringKwp, 0)}~${num(hi * r.dims.stringKwp, 0)} kWp`;
+          return isCentral(p)
+            ? `접속반 1대에 스트링 ${each} · 단지 AC ${num(r.totals.acKw / 1000, 1)} MW`
+            : `인버터 ${num(r.totals.nDevices)}대 · 1대에 스트링 ${each} (${kwp}) · 단지 AC ${num(r.totals.acKw / 1000, 1)} MW · 실제 DC/AC ${num(r.totals.dcAcRatio, 2)}`;
+        },
       },
     ],
   },

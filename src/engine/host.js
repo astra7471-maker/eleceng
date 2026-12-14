@@ -24,6 +24,15 @@ export const HOST_DESIGN_PATHS = [
 /** 견적기가 지면피복률(GCR)을 줄 때 그 값에서 정해지는 변수 */
 export const HOST_GCR_PATHS = ['layout.rowPitch'];
 
+/** 견적기가 모듈 경사각을 줄 때 그 값을 따르는 변수 */
+export const HOST_TILT_PATHS = ['layout.tilt'];
+
+/** 견적기가 단지를 단위 발전소로 나눴을 때 그 값에서 정해지는 변수(수배전반 수 = 발전소 수, 수배전반마다 같은 기기 수) */
+export const HOST_PLANT_PATHS = ['station.count', 'station.balanceTol'];
+
+/** 견적기가 케이블 여장률을 줄 때 그 값을 따르는 변수 */
+export const HOST_SLACK_PATHS = ['cables.slack'];
+
 /** 견적기 단가표를 쓸 때 함께 견적기 값을 따르는 변수(금속 단가) */
 export const HOST_PRICE_PATHS = ['econ.cuPrice', 'econ.alPrice'];
 
@@ -36,6 +45,26 @@ const pos = (v) => {
 export function hostGcr(hd) {
   const g = hd ? Number(hd.gcr) : NaN;
   return Number.isFinite(g) && g >= 0.05 && g <= 0.95 ? g : null;
+}
+
+/** 견적기가 단지를 단위 발전소로 나눴으면 그 발전소 수(아니면 0) */
+export function hostPlants(hd) {
+  const n = hd ? Number(hd.plants) : NaN;
+  return Number.isFinite(n) && n >= 1 ? Math.min(400, Math.round(n)) : 0;
+}
+
+/** 견적기가 준 케이블 여장률(경로 길이에 곱하는 값, 1.00~1.50). 없거나 이상하면 null */
+export function hostSlack(hd) {
+  if (!hd || hd.slack === undefined || hd.slack === null || hd.slack === '') return null;
+  const v = Number(hd.slack);
+  return Number.isFinite(v) && v >= 1 && v <= 1.5 ? Math.round(v * 1000) / 1000 : null;
+}
+
+/** 견적기가 준 모듈 경사각이 쓸 수 있는 값인지(0~60°) */
+export function hostTilt(hd) {
+  if (!hd || hd.tilt === undefined || hd.tilt === null || hd.tilt === '') return null;
+  const t = Number(hd.tilt);
+  return Number.isFinite(t) && t >= 0 && t <= 60 ? t : null;
 }
 
 /**
@@ -53,14 +82,17 @@ export function pitchForGcr(p, gcr) {
  * @param p 시나리오 파라미터
  * @param hd {{ dcMWp, moduleW, moduleL, moduleWd, modulesPerString, modulesPerTable,
  *              inverterType:'string'|'central', inverterKw, dcAcRatio, combinerStrings, stationMva,
- *              gcr, inverters }}
+ *              gcr, inverters, tilt, plants, slack }}
  *   gcr: 지면피복률(주면 행 간격이 여기서 정해진다) · inverters: 스트링 인버터 대수(주면 그 대수로 묶는다)
+ *   tilt: 모듈 경사각(주면 구조물의 투영 폭이 그 각도로 정해진다. 행 간격은 gcr 이 정한다)
+ *   plants: 단위 발전소 수(1 이상이면 수배전반 수가 그 수로 정해지고 수배전반마다 기기 수가 같아진다. 0 이면 한 발전소)
+ *   slack: 케이블 여장률(경로 길이에 곱하는 값. 주면 모든 케이블 구분에 그 값을 쓴다)
  * @param opts {{ seedStations?: boolean }} 수배전반 수를 견적기의 스테이션 용량에서 새로 잡을지(처음 만들 때만)
- * @returns 배치에 영향을 주는 값이 바뀌었는지
+ * @returns 계산 결과에 영향을 주는 값이 바뀌었는지
  */
 export function applyHostDesign(p, hd, opts = {}) {
   if (!hd || typeof hd !== 'object') return false;
-  const snap = () => JSON.stringify([p.layout.dcMWp, p.layout.rowPitch, p.module, p.table, p.inverter]);
+  const snap = () => JSON.stringify([p.layout.dcMWp, p.layout.rowPitch, p.layout.tilt, p.module, p.table, p.inverter, p.station.plants, p.station.plants > 0 ? p.station.count : 0]);
   const before = snap();
 
   const dc = pos(hd.dcMWp);
@@ -106,6 +138,8 @@ export function applyHostDesign(p, hd, opts = {}) {
     const n = Number(hd.inverters);
     p.inverter.count = p.inverter.type === 'string' && Number.isFinite(n) && n >= 1 ? Math.round(n) : 0;
   }
+  const tilt = hostTilt(hd);
+  if (tilt !== null) p.layout.tilt = tilt;
   // 행 간격: 견적기의 지면피복률에서(모듈 치수가 정해진 뒤에 계산한다)
   const gcr = hostGcr(hd);
   if (gcr) {
@@ -113,17 +147,41 @@ export function applyHostDesign(p, hd, opts = {}) {
     if (pitch) p.layout.rowPitch = pitch;
   }
 
+  // 단위 발전소로 나눈 단지: 수배전반 수 = 발전소 수. 다시 한 발전소로 돌아가면 수배전반 수를 스테이션 용량에서 새로 잡는다
+  let reseed = !!opts.seedStations;
+  if (hd.plants !== undefined) {
+    const n = hostPlants(hd);
+    if (n > 0) {
+      if (p.station.plants !== n || p.station.count !== n) p.station.overrides = {};
+      p.station.plants = n;
+      p.station.count = n;
+      reseed = false;
+    } else if (p.station.plants > 0) {
+      p.station.plants = 0;
+      p.station.overrides = {};
+      reseed = true;
+    }
+  }
+
   const changed = before !== snap();
   if (changed) p.station.overrides = {};
 
-  if (opts.seedStations) {
+  // 케이블 여장률: 길이만 달라지고 배치는 그대로이므로 손으로 옮긴 수배전반 위치는 지우지 않는다
+  let slackChanged = false;
+  const slack = hostSlack(hd);
+  if (slack !== null && Math.abs(p.cables.slack - slack) > 1e-9) {
+    p.cables.slack = slack;
+    slackChanged = true;
+  }
+
+  if (reseed) {
     const mva = pos(hd.stationMva);
     if (mva) {
       const acKw = (p.layout.dcMWp * 1000) / (p.inverter.dcAcRatio || 1);
       p.station.count = Math.max(1, Math.ceil(acKw / (mva * 1000) - 1e-9));
     }
   }
-  return changed;
+  return changed || slackChanged;
 }
 
 /**
@@ -218,6 +276,10 @@ export function hostExport(r) {
       arrayM2: d ? t.nTables * d.tableLen * p.layout.rowPitch : 0,
       rowPitch: p.layout.rowPitch,
       gcr: d ? d.gcr : 0,
+      // 도로: 남북·동서 도로(부지 안쪽 구간)의 길이 합과 부지 둘레(외곽 도로·울타리). 도로 폭은 layout.roadWidth
+      roadGridM: r.site.roadGrid || 0,
+      perimM: r.site.perim || 0,
+      roadWidth: p.layout.roadWidth,
     },
     inverter: { type: p.inverter.type, ratedKw: p.inverter.ratedKw, placement: p.inverter.placement },
     capacity: { dcKwp: t.dcKwp, acKw: t.acKw, targetKwp: t.targetKwp, areaHa: t.areaHa },
@@ -229,7 +291,17 @@ export function hostExport(r) {
       stations: t.nStations,
       feeders: t.nFeeders,
     },
-    station: { kvaAvg: t.stationKva, kvaMax: t.stationKvaMax, kvaSum },
+    // kwMax: 인버터 정격 합이 가장 큰 수배전반의 값(변압기 용량을 잡을 때 쓴다) · devMin/devMax: 수배전반마다 물린 기기 수의 범위
+    station: {
+      kvaAvg: t.stationKva,
+      kvaMax: t.stationKvaMax,
+      kvaSum,
+      kwMax: r.stations.reduce((m, S) => Math.max(m, S.kwAc), 0),
+      kwpMax: r.stations.reduce((m, S) => Math.max(m, S.kwp), 0), // 모듈 용량이 가장 큰 수배전반의 값(인버터를 더 넣은 단지에서 변압기 용량의 상한을 잡을 때 쓴다)
+      devMin: r.stations.reduce((m, S) => Math.min(m, S.devs.length), r.stations.length ? Infinity : 0),
+      devMax: r.stations.reduce((m, S) => Math.max(m, S.devs.length), 0),
+      plants: p.station.plants,
+    },
     trench: { totalM: r.trench.total, routeM: r.trench.route, lvM: r.trench.lv, mvM: r.trench.mv, maxLines: r.trench.maxLines },
     cables,
     cost: { cable: r.cost.cable, install: r.cost.installAll, trench: r.cost.trenchAll, station: r.cost.stationAll, lossNpv: r.cost.lossNpv, total: r.cost.total },

@@ -213,8 +213,17 @@ export function evaluate(input, cache = null) {
   const kneeSpec = atStation ? DC.spec : COL.spec;
   const knee = kneePick.vdPct > 0 ? Math.min(2000, Math.max(30, (kneeSpec.vdLimit / kneePick.vdPct - kneeSpec.endAllow) / cab.slack)) : 300;
   const kneeKey = Math.round(knee / 10);
-  const kS = `${kA}|${p.station.count}|${p.station.balanceTol}|${kneeKey}`;
+  const kS = `${kA}|${p.station.count}|${p.station.balanceTol}|${p.station.plants}|${kneeKey}`;
   const st = memo(cache, 'stations', kS, 96, () => placeStations(p, anchors, kneeKey * 10));
+
+  // 도로 길이: 남북·동서 도로(부지 안쪽 구간)의 합과 부지 둘레(외곽 도로·울타리가 놓이는 선)
+  const roads = { grid: 0, perim: 0 };
+  for (const L of anchors.net.lines) if (L.kind === 'v' || L.kind === 'h') roads.grid += L.len;
+  for (let i = 0; i < layout.poly.length; i++) {
+    const a = layout.poly[i];
+    const b = layout.poly[(i + 1) % layout.poly.length];
+    roads.perim += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  }
 
   // 이후 단계는 그래프에 노드를 더 걸기 때문에 복사본에서 작업한다.
   const net = anchors.net.clone();
@@ -273,6 +282,12 @@ export function evaluate(input, cache = null) {
     S.kwp += kwp;
     S.kwAc += kwAc;
     S.kva += kva;
+  }
+  // 인버터를 모듈 용량보다 훨씬 많이 넣은 경우(무효전력 여유로 대수를 늘린 단지): 내보내는 전력은 모듈 용량을 넘지 않으므로
+  // 수배전반과 내부망이 받는 피상전력은 모듈 용량 × (최대 피상전력 ÷ 정격)까지로 본다. 대수가 모듈 용량에 맞으면 그대로다.
+  if (!isCentral && p.inverter.ratedKw > 0) {
+    const ratio = p.inverter.maxKva / p.inverter.ratedKw;
+    for (const S of stations) if (S.kwAc > S.kwp * 1.05) S.kva = Math.min(S.kva, S.kwp * ratio);
   }
 
   const sd = stations.map((S) => net.dijkstra(S.node));
@@ -691,7 +706,7 @@ export function evaluate(input, cache = null) {
   const over = feeders.filter((f) => f.kva / 1000 > p.mv.feederMaxMva + 1e-6).length;
   if (over) warnings.push({ level: 'warn', text: `수배전반 1대 용량이 피더 한도 ${p.mv.feederMaxMva} MVA 를 넘는 피더가 ${over}개 있습니다.` });
 
-  return finish({ devices, stations, feeders, mvSegs, boq: Array.from(boq.values()), trench, edges, lvByStation, dcPolys, dcRows, dcPartials, sub, grouping, scMin, unit, knee });
+  return finish({ devices, stations, feeders, mvSegs, boq: Array.from(boq.values()), trench, edges, lvByStation, dcPolys, dcRows, dcPartials, sub, grouping, scMin, unit, knee, roads });
 
   function finish(o) {
     const boqRows = o.boq;
@@ -807,7 +822,7 @@ export function evaluate(input, cache = null) {
     const tableDev = o.grouping ? o.grouping.tableGroup : new Int32Array(0);
     return {
       params: p,
-      site: { poly: layout.poly, holes: layout.holes, bbox: layout.bbox, area: layout.area, roadsV: layout.roadsV, roadsH: layout.roadsH },
+      site: { poly: layout.poly, holes: layout.holes, bbox: layout.bbox, area: layout.area, roadsV: layout.roadsV, roadsH: layout.roadsH, roadGrid: o.roads ? o.roads.grid : 0, perim: o.roads ? o.roads.perim : 0 },
       dims,
       tables,
       tableDev,

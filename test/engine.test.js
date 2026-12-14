@@ -671,10 +671,12 @@ test('저감: 회로마다 가장 붐비는 구간의 회선 수로 계수가 �
   const base = summarize(r);
   assert.ok(tight.costLv >= base.costLv && base.costLv >= wide.costLv);
   assert.ok(tight.costLv > wide.costLv);
-  // 트렌치 한 열의 수용 한도를 줄이면 열이 늘어 트렌치 연장이 길어진다(노선 길이는 그대로)
+  // 트렌치 한 열의 수용 한도를 줄이면 열이 늘어 트렌치 연장이 길어진다.
+  // 노선 길이는 비슷하다: 저감이 달라져 굵기가 커지기 시작하는 길이가 바뀌므로 수배전반 자리가 조금 옮겨질 수는 있다.
   const few = summarize(evaluate(withSet({ 'cables.grouping.lvPerTrench': 2 })));
   assert.ok(few.kmTrench > base.kmTrench);
-  assert.ok(near(few.kmTrenchRoute, base.kmTrenchRoute, 1e-9));
+  assert.ok(Math.abs(few.kmTrenchRoute / base.kmTrenchRoute - 1) < 0.1, `${few.kmTrenchRoute} vs ${base.kmTrenchRoute}`);
+  assert.ok(few.kmTrench / few.kmTrenchRoute > base.kmTrench / base.kmTrenchRoute);
   // 수배전반을 줄이면 한 구간에 몰리는 회선과 트렌치 열 수가 늘어난다
   const conc = evaluate(withSet({ 'station.count': 5 }));
   assert.ok(conc.trench.maxLv > r.trench.maxLv);

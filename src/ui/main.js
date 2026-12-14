@@ -1,6 +1,6 @@
 // 화면 조립과 상태 관리
 
-import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PRICE_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, familyOf, getPath, hostCatalog, hostExport, hostGcr, migrateParams, mvClassOf, mvName, normalizeParams, optimizeDesign, runSweep, sensitivity, setMvVoltage, setPath, summarize } from '../engine/index.js';
+import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, familyOf, getPath, hostCatalog, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, migrateParams, mvClassOf, mvName, normalizeParams, optimizeDesign, runSweep, sensitivity, setMvVoltage, setPath, summarize } from '../engine/index.js';
 import { connectHost, isEmbedded } from './embed.js';
 import { toDxf } from './exporters.js';
 import { parseBoundary } from './geoimport.js';
@@ -135,6 +135,9 @@ function lockedHint(path) {
   if (!EMBED) return '';
   if (host.design && HOST_DESIGN_PATHS.includes(path)) return '견적기의 설계 조건에서 정하는 값입니다';
   if (host.design && hostGcr(host.design) && HOST_GCR_PATHS.includes(path)) return '견적기의 지면피복률(GCR)에서 정해집니다. 설계 조건 › 상세 설계변수에서 바꾸세요';
+  if (host.design && hostTilt(host.design) !== null && HOST_TILT_PATHS.includes(path)) return '견적기의 모듈 경사각을 따릅니다. 설계 조건 › 상세 설계변수에서 바꾸세요';
+  if (host.design && hostSlack(host.design) !== null && HOST_SLACK_PATHS.includes(path)) return '견적기의 케이블 여장률을 따릅니다. 배선 계획 탭 위쪽에서 바꾸세요';
+  if (host.design && hostPlants(host.design) > 0 && HOST_PLANT_PATHS.includes(path)) return '단위 발전소로 나눈 단지입니다. 수배전반 수는 발전소 수이고 수배전반마다 기기 수가 같습니다(견적기의 설계 조건에서 바꾸세요)';
   if (host.prices && HOST_PRICE_PATHS.includes(path)) return '견적기의 금속 시세(케이블 단가 기준월)를 따릅니다';
   return '';
 }

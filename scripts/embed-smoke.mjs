@@ -148,6 +148,44 @@ try {
   const lockG = await a.frame.evaluate(() => ({ pitch: document.getElementById('f-layout-rowPitch').disabled, title: document.getElementById('f-layout-rowPitch').closest('.f').title || document.getElementById('f-layout-rowPitch').title, note: document.getElementById('host-note').textContent }));
   check(lockG.pitch && /지면피복률/.test(lockG.title) && /지면피복률 0\.4/.test(lockG.note), '행 간격이 잠기고 까닭을 알려 줌');
 
+  // 모듈 경사각을 받으면 그 각도를 쓰고 입력을 잠근다(행 간격은 지면피복률이 정하므로 그대로)
+  const tiltFree = await a.frame.evaluate(() => ({ locked: document.getElementById('f-layout-tilt').disabled, tilt: window.__pv.state.scenarios[0].params.layout.tilt }));
+  const nResT = await a.page.evaluate(() => window.count('result'));
+  await a.page.evaluate((design) => window.send('design', { design }), { ...DESIGN, dcMWp: 80, gcr: 0.4, inverters: 266, tilt: 30 });
+  await a.page.waitForFunction((n) => window.count('result') > n, nResT, { timeout: 20000 });
+  const resT = await a.page.evaluate(() => window.last('result'));
+  const tiltNow = await a.frame.evaluate(() => ({ locked: document.getElementById('f-layout-tilt').disabled, title: document.getElementById('f-layout-tilt').closest('.f').title, all: window.__pv.state.scenarios.every((sc) => sc.params.layout.tilt === 30) }));
+  check(!tiltFree.locked && tiltFree.tilt === 20 && tiltNow.locked && /경사각/.test(tiltNow.title) && tiltNow.all, '모듈 경사각을 받으면 모든 안이 그 각도(30°)를 쓰고 입력이 잠김');
+  check(Math.abs(resT.export.site.rowPitch - 11.96) < 0.01 && resT.export.counts.inverters === 266, '경사각이 바뀌어도 행 간격과 인버터 대수는 그대로');
+
+  // 단위 발전소로 나눈 단지: 발전소 수를 받으면 수배전반 수가 그 수로 잠기고 수배전반마다 인버터 대수가 같다
+  const nResP = await a.page.evaluate(() => window.count('result'));
+  await a.page.evaluate((design) => window.send('design', { design }), { ...DESIGN, dcMWp: 80, gcr: 0.4, inverters: 80 * 3, tilt: 30, stationMva: 1, plants: 80 });
+  await a.page.waitForFunction((n) => window.count('result') > n && window.last('result').export.counts.stations === 80, nResP, { timeout: 30000 });
+  const resP = await a.page.evaluate(() => window.last('result'));
+  const lockP = await a.frame.evaluate(() => ({ count: document.getElementById('f-station-count').disabled, tol: document.getElementById('f-station-balanceTol').disabled, title: document.getElementById('f-station-count').closest('.f-with-range').title, all: window.__pv.state.scenarios.every((sc) => sc.params.station.count === 80 && sc.params.station.plants === 80) }));
+  check(resP.export.counts.stations === 80 && resP.export.counts.inverters === 240 && resP.export.station.devMin === 3 && resP.export.station.devMax === 3 && resP.export.station.kwMax === 900, `발전소 80개: 수배전반 80대, 수배전반마다 인버터 3대 (${resP.export.station.kwMax} kW)`);
+  check(lockP.count && lockP.tol && /단위 발전소/.test(lockP.title) && lockP.all, `수배전반 수와 편차 허용이 잠기고 모든 안에 적용 ${lockP.count && lockP.tol && lockP.all && /단위 발전소/.test(lockP.title) ? '' : JSON.stringify(lockP)}`);
+  check(resP.export.site.perimM > 1000 && resP.export.site.roadGridM > 1000, `도로·둘레 길이를 함께 내보냄 (둘레 ${(resP.export.site.perimM / 1000).toFixed(2)} km, 도로 ${(resP.export.site.roadGridM / 1000).toFixed(2)} km)`);
+  // 다시 한 발전소로: 잠금이 풀리고, 수배전반 수는 스테이션 용량에서 다시 잡힌다
+  const nResQ = await a.page.evaluate(() => window.count('result'));
+  await a.page.evaluate((design) => window.send('design', { design }), { ...DESIGN, dcMWp: 80, gcr: 0.4, inverters: 266, tilt: 30, plants: 0 });
+  await a.page.waitForFunction((n) => window.count('result') > n && window.last('result').export.counts.stations < 80, nResQ, { timeout: 30000 });
+  const resQ = await a.page.evaluate(() => window.last('result'));
+  check(resQ.export.counts.stations === Math.ceil(80000 / 6600) && resQ.export.counts.inverters === 266 && (await a.frame.evaluate(() => !document.getElementById('f-station-count').disabled)), `한 발전소로 돌아가면 수배전반 ${resQ.export.counts.stations}대로 다시 잡히고 잠금이 풀림`);
+  await a.frame.fill('#f-station-count', '12');
+  await a.page.waitForFunction(() => window.last('result').export.counts.stations === 12, null, { timeout: 20000 });
+
+  // 케이블 여장률을 받으면 모든 안이 그 값을 쓰고 입력이 잠긴다
+  const kmBefore = (await a.page.evaluate(() => window.last('result'))).export.cables.reduce((t, c) => t + c.conductorM, 0);
+  const nResS = await a.page.evaluate(() => window.count('result'));
+  await a.page.evaluate((design) => window.send('design', { design }), { ...DESIGN, dcMWp: 80, gcr: 0.4, inverters: 266, tilt: 30, plants: 0, slack: 1.2 });
+  await a.page.waitForFunction((n) => window.count('result') > n, nResS, { timeout: 20000 });
+  const resS = await a.page.evaluate(() => window.last('result'));
+  const lockS = await a.frame.evaluate(() => ({ locked: document.getElementById('f-cables-slack').disabled, all: window.__pv.state.scenarios.every((sc) => sc.params.cables.slack === 1.2), stations: window.__pv.state.scenarios.find((sc) => sc.id === window.__pv.state.activeId).params.station.count }));
+  const kmAfter = resS.export.cables.reduce((t, c) => t + c.conductorM, 0);
+  check(lockS.locked && lockS.all && kmAfter > kmBefore * 1.08 && lockS.stations === 12, `케이블 여장률 20%: 모든 안에 적용되고 케이블이 늘어남 (${(kmBefore / 1000).toFixed(0)} → ${(kmAfter / 1000).toFixed(0)} km), 수배전반 수는 그대로`);
+
   // 지금 보고 있지 않은 안의 물량도 달라고 할 수 있다
   const other = await a.frame.evaluate(() => {
     const st = window.__pv.state;
