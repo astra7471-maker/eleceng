@@ -82,20 +82,32 @@ export const SECTIONS = [
           return `${base} · 남북 도로 간격 ${num(r.dims.bandW + p.layout.roadWidth, 0)} m · ${num(r.totals.mwpPerHa, 2)} MWp/ha`;
         },
       },
-      // 단위 발전소로 나눈 단지: 땅을 경지정리 필지로 나눠 필지 하나에 발전소 하나씩
+      // 단위 발전소로 나눈 단지: 땅을 경지정리 필지로 나눠 필지 하나에 발전소 하나씩.
+      // 자주 고르는 것(방향 · 한 줄의 필지 수 · 빠진 필지)만 앞에 두고, 필지 크기와 사이 간격은 세부 설정에 둔다
       { type: 'group', label: '필지 (경지정리 구획)', show: (p) => splitSite(p) },
       { path: 'layout.parcel', label: '필지마다 발전소 하나씩 배치', type: 'check', show: (p) => splitSite(p) },
-      { path: 'layout.parcelTables', label: '필지 가로 (구조물 수 · 0 = 자동)', unit: '개', step: 1, show: (p) => parcelMode(p), hint: '필지 하나에 동서로 놓는 구조물 수. 0 이면 가로 약 100 m 에서 시작해 세로가 150 m 를 넘지 않게 잡습니다(경지정리 구획의 긴 변 100~150 m).' },
-      { path: 'layout.parcelRows', label: '필지 세로 (행 수 · 0 = 자동)', unit: '행', step: 1, show: (p) => parcelMode(p), hint: '필지 하나에 남북으로 놓는 행 수. 0 이면 발전소 하나의 구조물이 다 들어가는 만큼 잡습니다.' },
-      { path: 'layout.parcelMargin', label: '필지 경계 이격', unit: 'm', step: 0.5, show: (p) => parcelMode(p), hint: '필지 경계에서 어레이 구역까지. 울타리와 점검 통로 자리입니다. 남북으로는 행 사이 띄움의 절반만큼 구조물이 더 안쪽에 놓입니다.' },
       { path: 'layout.parcelRoads', label: '농로·수로 방향', type: 'seg', options: [{ v: 'ew', label: '동서' }, { v: 'ns', label: '남북' }], show: (p) => parcelMode(p), hint: '농로와 용·배수로가 뻗은 방향. 필지의 한쪽 끝은 농로(+용수로), 반대쪽 끝은 배수로에 닿고, 나머지 두 변은 이웃 필지와 둑으로 나뉩니다.' },
-      { path: 'layout.farmRoadWidth', label: '농로(+용수로) 폭', unit: 'm', step: 0.5, show: (p) => parcelMode(p), hint: '필지 사이 농로와 그 옆 용수로를 더한 폭. 기본 8 m = 지선농도 차도 5 m + 길어깨 0.75 m × 2(KDS 67 35 10) + 용수로 약 1.5 m.' },
-      { path: 'layout.drainWidth', label: '배수로 폭', unit: 'm', step: 0.5, show: (p) => parcelMode(p), hint: '농로 반대쪽 끝의 배수로 폭. 설계기준에 정해진 숫자가 없어 어림값(4 m)이 기본입니다. 현장 값으로 고치세요.' },
-      { path: 'layout.bundWidth', label: '둑 폭', unit: 'm', step: 0.5, show: (p) => parcelMode(p), hint: '이웃 필지 사이의 둑(논두렁). 설계기준에 정해진 숫자가 없어 어림값(1 m)이 기본입니다.' },
       { path: 'layout.parcelCols', label: '가로로 놓는 필지 수 (0 = 자동)', unit: '개', step: 1, show: (p) => parcelMode(p), hint: '한 줄에 동서로 늘어놓는 필지 수. 0 이면 부지 가로세로비에 맞춥니다.' },
       { type: 'custom', id: 'parcelSkip' },
       {
         type: 'readout',
+        show: (p) => parcelMode(p),
+        text: (p, r) => {
+          const sp = r.site.parcel;
+          if (!sp) return '';
+          return `필지 ${num(sp.w, 0)} × ${num(sp.h, 0)} m (${num((sp.w * sp.h) / 1e4, 2)} ha) · 구조물 가로 ${num(sp.cols)}개 × 세로 ${num(sp.rows)}행 가운데 ${num(sp.per)}개 · 농로 ${num(sp.road, 1)} m · 배수로 ${num(sp.drain, 1)} m · 둑 ${num(sp.bund, 1)} m (크기와 간격은 세부 설정에서 바꿉니다)`;
+        },
+      },
+      { type: 'group', label: '필지 크기 · 간격', adv: true, show: (p) => parcelMode(p) },
+      { path: 'layout.parcelTables', label: '필지 가로 (구조물 수 · 0 = 자동)', unit: '개', step: 1, adv: true, show: (p) => parcelMode(p), hint: '필지 하나에 동서로 놓는 구조물 수. 0 이면 가로 약 100 m 에서 시작해 세로가 150 m 를 넘지 않게 잡습니다(경지정리 구획의 긴 변 100~150 m).' },
+      { path: 'layout.parcelRows', label: '필지 세로 (행 수 · 0 = 자동)', unit: '행', step: 1, adv: true, show: (p) => parcelMode(p), hint: '필지 하나에 남북으로 놓는 행 수. 0 이면 발전소 하나의 구조물이 다 들어가는 만큼 잡습니다.' },
+      { path: 'layout.parcelMargin', label: '필지 경계 이격', unit: 'm', step: 0.5, adv: true, show: (p) => parcelMode(p), hint: '필지 경계에서 어레이 구역까지. 울타리와 점검 통로 자리입니다. 남북으로는 행 사이 띄움의 절반만큼 구조물이 더 안쪽에 놓입니다.' },
+      { path: 'layout.farmRoadWidth', label: '농로(+용수로) 폭', unit: 'm', step: 0.5, adv: true, show: (p) => parcelMode(p), hint: '필지 사이 농로와 그 옆 용수로를 더한 폭. 기본 8 m = 지선농도 차도 5 m + 길어깨 0.75 m × 2(KDS 67 35 10) + 용수로 약 1.5 m.' },
+      { path: 'layout.drainWidth', label: '배수로 폭', unit: 'm', step: 0.5, adv: true, show: (p) => parcelMode(p), hint: '농로 반대쪽 끝의 배수로 폭. 설계기준에 정해진 숫자가 없어 어림값(4 m)이 기본입니다. 현장 값으로 고치세요.' },
+      { path: 'layout.bundWidth', label: '둑 폭', unit: 'm', step: 0.5, adv: true, show: (p) => parcelMode(p), hint: '이웃 필지 사이의 둑(논두렁). 설계기준에 정해진 숫자가 없어 어림값(1 m)이 기본입니다.' },
+      {
+        type: 'readout',
+        adv: true,
         show: (p) => parcelMode(p),
         text: (p, r) => {
           const sp = r.site.parcel;
@@ -105,7 +117,7 @@ export const SECTIONS = [
           const gapRoad = 2 * sp.margin + sp.road + (sp.roadsNS ? 0 : ns);
           const gapDrain = 2 * sp.margin + sp.drain + (sp.roadsNS ? 0 : ns);
           const gapBund = 2 * sp.margin + sp.bund + (sp.roadsNS ? ns : 0);
-          return `필지 ${num(sp.w, 0)} × ${num(sp.h, 0)} m (${num((sp.w * sp.h) / 1e4, 2)} ha) · 구조물 가로 ${num(sp.cols)}개 × 세로 ${num(sp.rows)}행 가운데 ${num(sp.per)}개 · 이웃 필지 구조물과의 거리: 둑 쪽 ${num(gapBund, 1)} m, 농로 쪽 ${num(gapRoad, 1)} m, 배수로 쪽 ${num(gapDrain, 1)} m (남북으로는 행 사이 띄움 ${num(ns, 1)} m 포함)`;
+          return `이웃 필지 구조물과의 거리: 둑 쪽 ${num(gapBund, 1)} m, 농로 쪽 ${num(gapRoad, 1)} m, 배수로 쪽 ${num(gapDrain, 1)} m (남북으로는 행 사이 띄움 ${num(ns, 1)} m 포함)`;
         },
       },
       { type: 'group', label: '모듈', adv: true },

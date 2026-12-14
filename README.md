@@ -90,6 +90,7 @@ dist/         빌드 결과 (단일 HTML)
 - 바깥 프로그램이 지면피복률(GCR)을 주면 행 간격을 `경사 방향 모듈 길이 ÷ GCR` 로 정해, 바깥 프로그램의 부지면적 식(모듈 면적 ÷ GCR)과 같은 땅에 깝니다. 스트링 인버터 대수를 주면 그 대수로 스트링을 고르게 묶습니다(정격으로 나눈 스트링 수를 반올림해 대수가 몇 대씩 어긋나는 것을 막습니다). 모듈 경사각을 주면 그 각도를 쓰고 입력을 잠급니다(행 간격은 GCR 이 정하므로 구조물의 투영 폭만 달라집니다).
 - 단지를 1~2 MW 단위 발전소로 나눈 경우 바깥 프로그램이 발전소 수(`plants`)를 주면 수배전반 수가 그 수로 잠기고, 수배전반마다 기기(인버터) 수가 똑같이 나뉩니다.
 - 케이블 여장률(`slack`, 경로 길이에 곱하는 값)을 주면 모든 케이블 구분에 그 값을 쓰고 입력을 잠급니다.
+- 고른 모듈·인버터의 전기 사양(모듈 `moduleVmp`·`moduleImp`·`moduleIsc`, 스트링 인버터 `inverterMaxKva`·`inverterAcV`)을 주면 그 값으로 케이블 전류와 전압강하를 계산하고, 준 입력만 잠급니다. 안 주면 전처럼 모듈 전류는 출력에 비례해, 인버터 최대 피상전력은 정격과의 비율을 유지해 어림합니다. 입력 범위 밖의 값과 정격보다 작은 최대 피상전력은 받지 않습니다.
 - 바깥 프로그램이 케이블 단가표를 주면 그 단가로 계산합니다. 단가표의 금속분은 금속 단가 가정을 따라 움직이므로 민감도 분석이 그대로 됩니다.
 - 지금 보고 있는 안의 물량(구분·굵기별 케이블 길이, 수배전반·피더 수, 트렌치 길이)을 계산할 때마다 바깥으로 보냅니다.
 
@@ -98,16 +99,18 @@ dist/         빌드 결과 (단일 HTML)
 | 방향 | type | 내용 |
 |---|---|---|
 | 안 → 밖 | `ready` | 준비됨. `catalog`: 단가를 매겨 줄 케이블 계열·굵기 목록 |
-| 밖 → 안 | `init` | `state`(저장해 둔 화면 상태 또는 null), `design`(설계 조건), `prices`(단가표 또는 null), `theme`(선택) |
-| 밖 → 안 | `design` | 설계 조건이나 단가표가 바뀜 |
+| 밖 → 안 | `init` | `state`(저장해 둔 화면 상태 또는 null), `design`(설계 조건), `prices`(단가표 또는 null), `theme`·`vars`(선택, 아래 ‘차림 맞추기’) |
+| 밖 → 안 | `design` | 설계 조건이나 단가표가 바뀜. `theme`·`vars` 도 다시 줄 수 있음 |
 | 안 → 밖 | `state` | 화면 상태가 바뀜(바깥에서 저장) |
 | 안 → 밖 | `result` | `id`, `export`: 지금 보는 안의 물량 요약 (`src/engine/host.js` 의 `hostExport`) |
 | 밖 → 안 | `eval` | `id`(없으면 `name`)로 가리킨 안의 물량 요약을 달라. 지금 보고 있지 않은 안이어도 됨. `ref`: 답에 그대로 돌려받을 표시(선택) |
 | 안 → 밖 | `evaluated` | `eval` 의 답. `id`(찾은 안, 없으면 빈 문자열), `ask`, `ref`, `export`(없거나 계산하지 못하면 null) |
 
-`design` 은 `{ dcMWp, moduleW, moduleL, moduleWd, modulesPerString, modulesPerTable, inverterType, inverterKw, dcAcRatio, combinerStrings, stationMva, gcr, inverters, tilt, plants, slack }`(`gcr` 부터는 선택), `prices` 는 `{ cu0, al0, label, items: { '계열|굵기': { p, cu, al } } }` 입니다(`p` 단심 1 m 단가, `cu`·`al` 그중 금속 값에 비례하는 부분, `cu0`·`al0` 그때의 금속 단가 원/kg). 바깥 프로그램이 3초 안에 `init` 을 보내지 않으면 기본 배선안으로 시작합니다.
+`design` 은 `{ dcMWp, moduleW, moduleL, moduleWd, modulesPerString, modulesPerTable, inverterType, inverterKw, dcAcRatio, combinerStrings, stationMva, gcr, inverters, tilt, plants, slack, moduleVmp, moduleImp, moduleIsc, inverterMaxKva, inverterAcV }`(`gcr` 부터는 선택), `prices` 는 `{ cu0, al0, label, items: { '계열|굵기': { p, cu, al } } }` 입니다(`p` 단심 1 m 단가, `cu`·`al` 그중 금속 값에 비례하는 부분, `cu0`·`al0` 그때의 금속 단가 원/kg). 바깥 프로그램이 3초 안에 `init` 을 보내지 않으면 기본 배선안으로 시작합니다.
 
 `export` 에는 케이블 물량 말고도 `site`(부지면적 `areaM2`, 어레이가 차지하는 땅 `arrayM2`, 행 간격, GCR, 부지 둘레 `perimM`, 남북·동서 도로 길이 `roadGridM`. 필지 배치이면 필지 수 `parcels`, 빠진 필지 수 `parcelsSkipped`, 필지 크기 `parcelW`·`parcelH`, 필지의 구조물 수 `parcelTables`, 경계 이격 `parcelMargin`, 둑·농로·배수로 폭 `bundWidth`·`roadWidth`·`drainWidth` 와 길이 `bundM`·`roadGridM`·`drainM`, 울타리 길이 `fenceM` 이 함께 들어가고, 아니면 이 값들은 0), `station`(수배전반마다 물린 기기 수의 범위 `devMin`·`devMax`, 정격 합이 가장 큰 수배전반의 값 `kwMax`), `mv.equipPct`·`mv.termPct`(33kV 내부망일 때 22.9kV 설비·종단접속 단가에 얹는 할증 %, 22.9kV 면 0), 손실률과 최대 전압강하, 경고·오류 수가 들어 있습니다. 바깥 프로그램은 설계 조건이 바뀌면 `eval` 로 반영해 둔 안을 다시 계산시켜 물량을 새로 받습니다.
+
+**차림 맞추기**: `theme` 은 `'light'` 또는 `'dark'`(안 주면 운영체제 설정을 따름). `vars` 는 `{ '--accent': '#1d55c4', '--r': '8px', ... }` 처럼 이 화면의 CSS 변수를 덮어쓰는 값으로, 바깥 프로그램과 같은 바탕색·강조색·모서리로 보이게 할 때 씁니다. 자주 쓰는 것은 바탕 `--bg`, 카드 `--surface`·`--surface-2`·`--inset`, 글자 `--ink`·`--ink-2`·`--ink-3`, 선 `--line`·`--line-2`, 고른 것·주 단추의 `--accent`·`--on-accent`, 모서리 `--r`·`--r-sm` 입니다(`src/ui/style.css` 첫머리). 이름이 `--` 로 시작하는 소문자 변수 꼴이고 값이 색·길이에 쓰이는 글자로만 된 것만 받으며, 다시 줄 때 빠진 변수는 지워집니다.
 
 ## 계산 방법 요약
 

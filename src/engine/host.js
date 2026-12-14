@@ -33,6 +33,18 @@ export const HOST_PLANT_PATHS = ['station.count', 'station.balanceTol'];
 /** 견적기가 케이블 여장률을 줄 때 그 값을 따르는 변수 */
 export const HOST_SLACK_PATHS = ['cables.slack'];
 
+/**
+ * 견적기가 고른 모듈·인버터의 전기 사양을 줄 때 그 값을 따르는 변수: [견적기가 주는 이름, 시나리오 변수, 받는 범위].
+ * 범위는 normalizeParams 가 자르는 범위와 같다(범위 밖이면 받지 않고, 이 프로그램의 값을 그대로 쓴다).
+ */
+const HOST_ELEC = [
+  ['moduleVmp', 'module.vmp', 5, 100],
+  ['moduleImp', 'module.imp', 1, 40],
+  ['moduleIsc', 'module.isc', 1, 45],
+  ['inverterMaxKva', 'inverter.maxKva', 50, 11000],
+  ['inverterAcV', 'inverter.acVoltage', 200, 1000],
+];
+
 /** 견적기 단가표를 쓸 때 함께 견적기 값을 따르는 변수(금속 단가) */
 export const HOST_PRICE_PATHS = ['econ.cuPrice', 'econ.alPrice'];
 
@@ -68,6 +80,29 @@ export function hostTilt(hd) {
 }
 
 /**
+ * 견적기가 준 모듈·인버터 전기 사양 가운데 쓸 수 있는 것을 { 시나리오 변수: 값 } 으로 돌려준다(준 것만 따르고 잠근다).
+ *   moduleVmp·moduleImp·moduleIsc: 모듈의 최대출력 전압·전류와 단락 전류(스트링 케이블의 전류·전압강하에 쓴다)
+ *   inverterMaxKva·inverterAcV: 스트링 인버터의 최대 피상전력과 교류 출력 전압(저압 케이블 전류에 쓴다).
+ *   센트럴 인버터는 집전이 직류라 쓰이지 않으므로 받지 않고, 최대 피상전력이 정격보다 작으면 잘못 적은 값으로 보고 받지 않는다.
+ */
+export function hostElec(hd) {
+  const out = {};
+  if (!hd || typeof hd !== 'object') return out;
+  for (const [key, path, lo, hi] of HOST_ELEC) {
+    if (hd[key] === undefined || hd[key] === null || hd[key] === '') continue;
+    const v = Number(hd[key]);
+    if (!(Number.isFinite(v) && v >= lo && v <= hi)) continue;
+    if (path.startsWith('inverter.')) {
+      if (hd.inverterType === 'central') continue;
+      const kw = pos(hd.inverterKw);
+      if (path === 'inverter.maxKva' && kw && v < kw) continue;
+    }
+    out[path] = v;
+  }
+  return out;
+}
+
+/**
  * 지면피복률(모듈 면적 ÷ 어레이가 차지하는 땅)에 맞는 행 간격.
  * 견적기는 부지면적을 '모듈 면적 ÷ GCR'로 잡으므로, 같은 땅에 깔리도록 행 간격 = 경사 방향 모듈 길이 ÷ GCR 로 둔다.
  */
@@ -82,11 +117,13 @@ export function pitchForGcr(p, gcr) {
  * @param p 시나리오 파라미터
  * @param hd {{ dcMWp, moduleW, moduleL, moduleWd, modulesPerString, modulesPerTable,
  *              inverterType:'string'|'central', inverterKw, dcAcRatio, combinerStrings, stationMva,
- *              gcr, inverters, tilt, plants, slack }}
+ *              gcr, inverters, tilt, plants, slack,
+ *              moduleVmp, moduleImp, moduleIsc, inverterMaxKva, inverterAcV }}
  *   gcr: 지면피복률(주면 행 간격이 여기서 정해진다) · inverters: 스트링 인버터 대수(주면 그 대수로 묶는다)
  *   tilt: 모듈 경사각(주면 구조물의 투영 폭이 그 각도로 정해진다. 행 간격은 gcr 이 정한다)
  *   plants: 단위 발전소 수(1 이상이면 수배전반 수가 그 수로 정해지고 수배전반마다 기기 수가 같아진다. 0 이면 한 발전소)
  *   slack: 케이블 여장률(경로 길이에 곱하는 값. 주면 모든 케이블 구분에 그 값을 쓴다)
+ *   moduleVmp·moduleImp·moduleIsc·inverterMaxKva·inverterAcV: 고른 모듈·인버터의 전기 사양(주면 어림값 대신 그 값을 쓴다 → hostElec)
  * @param opts {{ seedStations?: boolean }} 수배전반 수를 견적기의 스테이션 용량에서 새로 잡을지(처음 만들 때만)
  * @returns 계산 결과에 영향을 주는 값이 바뀌었는지
  */
@@ -133,6 +170,12 @@ export function applyHostDesign(p, hd, opts = {}) {
   const perCombiner = pos(hd.combinerStrings);
   if (perCombiner) p.inverter.combinerStrings = Math.round(perCombiner);
   if (p.inverter.type === 'central' && p.inverter.placement === 'station') p.inverter.placement = 'roadside';
+  // 고른 모듈·인버터의 전기 사양: 준 값은 그대로 쓴다(위에서 출력·정격에 비례해 어림한 값을 덮는다). 안 준 값은 어림한 대로 둔다
+  const elec = hostElec({ ...hd, inverterType: p.inverter.type, inverterKw: p.inverter.ratedKw });
+  for (const path of Object.keys(elec)) {
+    const [group, key] = path.split('.');
+    p[group][key] = elec[path];
+  }
   // 스트링 인버터 대수: 견적기가 정한 대수 그대로(센트럴이면 접속반 수는 스트링 수에서 정해지므로 쓰지 않는다)
   if (hd.inverters !== undefined) {
     const n = Number(hd.inverters);

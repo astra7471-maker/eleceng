@@ -10,6 +10,10 @@ const DC_BUCKETS = [1, 8, 32, 128, 512];
 const DC_WIDTHS = [0.8, 1.4, 2.2, 3.2, 4.4];
 const COL_SHIFT = 2.5; // 집전 케이블을 비켜 그리는 픽셀
 const MV_SHIFT = 2.5; // 내부망 첫 줄을 비켜 그리는 픽셀
+// 넓게 볼 때는 큰 줄기만 그린다. 행마다의 DC 스트링 선은 화면에서 행 간격이 [0]픽셀보다 좁으면 숨기고 [1]픽셀부터 다 보인다
+const DC_LOD = [13, 21];
+// 필지 경계선은 둑이 화면에서 이 픽셀보다 넓게 보일 때만 따로 긋는다(그보다 좁으면 둑·농로·배수로 띠가 곧 경계다)
+const PARCEL_LOD = 3;
 
 function bucketOf(count, buckets) {
   let b = 0;
@@ -22,7 +26,8 @@ export class MapView {
    * @param root 캔버스를 넣을 요소
    * @param hooks {{ select:(sel:object|null)=>void, moveStation:(id:number,x:number,y:number,done:boolean)=>void,
    *                 moveSub:(x:number,y:number,done:boolean)=>void, editSite:(poly:number[][],done:boolean)=>void,
-   *                 toggleParcel:(k:number,j:number)=>void }}
+   *                 toggleParcel:(k:number,j:number)=>void, detail?:(d:{dc:boolean})=>void }}
+   *   detail 은 축척에 따라 숨기던 것이 보이게(또는 그 반대로) 바뀔 때 부른다(dc: DC 스트링 선이 보이는지)
    */
   constructor(root, hooks, opts = {}) {
     this.root = root;
@@ -32,7 +37,7 @@ export class MapView {
     this.tip = h('div', { class: 'map-tip', hidden: true });
     root.append(this.canvas, this.tip);
     this.ctx = this.canvas.getContext('2d');
-    this.layers = { tables: true, zones: true, dc: true, col: true, mv: true, devices: true, labels: true, parcels: true };
+    this.layers = { tables: true, zones: false, dc: true, col: true, mv: true, devices: true, labels: true, parcels: true };
     this.mode = 'select';
     this.scale = 1;
     this.ox = 0;
@@ -49,6 +54,7 @@ export class MapView {
     this.editHoles = [];
     this.mvScreen = [];
     this.colors = {};
+    this.dcShown = true; // 지금 축척에서 DC 스트링 선이 보이는지
     this._frame = 0;
     this._live = null;
     this.readColors();
@@ -381,10 +387,10 @@ export class MapView {
         ctx.stroke(this.skipPath);
         ctx.setLineDash([]);
       }
-      // 필지(경지정리 구획) 경계
+      // 필지(경지정리 구획) 경계. 넓게 볼 때는 둑·농로·배수로 띠가 곧 경계이므로 따로 긋지 않는다(필지를 고르는 중에는 늘 긋는다)
       ctx.strokeStyle = col['map-parcel'];
       ctx.lineWidth = 1 / s;
-      ctx.stroke(this.parcelPath);
+      if (this.mode === 'parcel' || r.site.parcel.bund * s >= PARCEL_LOD) ctx.stroke(this.parcelPath);
       if (this.mode === 'parcel') {
         // 필지를 빼는 중: 격자의 남는 자리도 점선으로 보여 준다
         ctx.setLineDash([2 / s, 3 / s]);
@@ -398,7 +404,8 @@ export class MapView {
     const dim = selStation >= 0 || selFeeder >= 0;
 
     if (L.tables) {
-      if (L.zones) {
+      // 필지로 나눈 배치에서는 필지 하나가 곧 수배전반 하나의 구역이라 구역 색을 쓰지 않는다
+      if (L.zones && !this.strips) {
         for (let z = 0; z < ZONES; z++) {
           ctx.fillStyle = col.zones[z];
           ctx.fill(this.tableZones[z]);
@@ -408,11 +415,28 @@ export class MapView {
         ctx.fill(this.tableAll);
       }
     }
+    if (selStation >= 0 && this.tableByStation[selStation]) {
+      // 고른 수배전반에 물린 구조물(그 수배전반의 구역)을 강조색으로 칠한다
+      ctx.fillStyle = col.sel;
+      ctx.globalAlpha = 0.55;
+      ctx.fill(this.tableByStation[selStation]);
+      ctx.globalAlpha = 1;
+    }
+    // 행마다의 DC 스트링 선은 넓게 볼 때 숨기고, 확대할수록 또렷하게 그린다(행 간격이 화면에서 넓어지는 만큼)
+    const rowPx = r.params.layout.rowPitch * s;
+    const dcFade = Math.min(1, Math.max(0, (rowPx - DC_LOD[0]) / (DC_LOD[1] - DC_LOD[0])));
+    const dcShown = dcFade > 0 || r.atStation;
+    if (dcShown !== this.dcShown) {
+      this.dcShown = dcShown;
+      if (this.hooks.detail) this.hooks.detail({ dc: dcShown });
+    }
     if (L.dc) {
       ctx.strokeStyle = col['s-dc'];
-      ctx.globalAlpha = dim ? 0.22 : 0.5;
-      ctx.lineWidth = Math.min(1, Math.max(0.5, s * 0.5)) / s;
-      ctx.stroke(this.dcPath);
+      if (dcFade > 0) {
+        ctx.globalAlpha = (dim ? 0.22 : 0.5) * dcFade;
+        ctx.lineWidth = Math.min(1, Math.max(0.5, s * 0.5)) / s;
+        ctx.stroke(this.dcPath);
+      }
       if (r.atStation) {
         ctx.globalAlpha = dim ? 0.3 : 0.9;
         for (let i = 0; i < this.dcEdges.length; i++) {
@@ -421,11 +445,6 @@ export class MapView {
         }
       }
       ctx.globalAlpha = 1;
-    }
-    if (selStation >= 0 && this.tableByStation[selStation]) {
-      ctx.strokeStyle = col.ink;
-      ctx.lineWidth = 1 / s;
-      ctx.stroke(this.tableByStation[selStation]);
     }
     // 부지 외곽선. 필지로 나눈 배치에서는 바깥 농로·배수로·둑이 테두리이므로 그리지 않는다
     if (!this.strips) {
@@ -488,7 +507,7 @@ export class MapView {
     }
 
     if (L.devices && !r.atStation) {
-      const size = this.static ? 2 : s >= 1.2 ? 5 : s >= 0.5 ? 4 : 3;
+      const size = this.static ? 2 : s >= 1.6 ? 5 : s >= 0.8 ? 4 : s >= 0.4 ? 3 : 2; // 넓게 볼수록 작게
       ctx.fillStyle = col['ink-2'];
       ctx.strokeStyle = col.surface;
       ctx.lineWidth = 1;
@@ -508,6 +527,7 @@ export class MapView {
     ctx.font = `500 11px ${this.font}`;
     ctx.textBaseline = 'middle';
     const labelBoxes = []; // 이미 적은 이름표 자리(겹치지 않게 피한다)
+    const symBoxes = showLabels ? r.stations.map((S) => ({ id: S.id, x: X(S.x) - 7 * k, y: Y(S.y), w: 14 * k })) : []; // 수배전반 기호 자리
     for (const S of r.stations) {
       const px = X(S.x);
       const py = Y(S.y);
@@ -529,17 +549,27 @@ export class MapView {
         const tw = ctx.measureText(text).width;
         let lx = px + 9;
         let ly = py - 8;
+        let free = false;
         for (const [dx, dy] of [[9, -8], [9, 8], [-9 - tw, -8], [-9 - tw, 8], [9, -21], [9, 21]]) {
           lx = px + dx;
           ly = py + dy;
-          if (!labelBoxes.some((b) => lx < b.x + b.w + 3 && lx + tw + 3 > b.x && Math.abs(ly - b.y) < 12)) break;
+          const hits = (b, gap) => lx < b.x + b.w + gap && lx + tw + gap > b.x && Math.abs(ly - b.y) < 12;
+          free = !labelBoxes.some((b) => hits(b, 3)) && !symBoxes.some((b) => b.id !== S.id && hits(b, 1));
+          if (free) break;
         }
-        labelBoxes.push({ x: lx, y: ly, w: tw });
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = col.surface;
-        ctx.strokeText(text, lx, ly);
-        ctx.fillStyle = col.ink;
-        ctx.fillText(text, lx, ly);
+        // 어디에 적어도 다른 이름표나 기호와 겹치면 적지 않는다(가리키면 이름이 나온다). 고른 수배전반의 이름은 늘 적는다
+        if (free || on) {
+          if (!free) {
+            lx = px + 9;
+            ly = py - 8;
+          }
+          labelBoxes.push({ x: lx, y: ly, w: tw });
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = col.surface;
+          ctx.strokeText(text, lx, ly);
+          ctx.fillStyle = col.ink;
+          ctx.fillText(text, lx, ly);
+        }
       }
     }
     ctx.globalAlpha = 1;

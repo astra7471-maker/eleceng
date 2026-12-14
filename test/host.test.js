@@ -6,7 +6,7 @@ import { CABLE_CATEGORIES, CABLE_FAMILIES, priceBookEntry, unitPrice } from '../
 import { DEFAULT_PARAMS, clone, normalizeParams, setMvVoltage } from '../src/engine/defaults.js';
 import { evaluate, summarize } from '../src/engine/evaluate.js';
 import { recost } from '../src/engine/optimize.js';
-import { HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, applyHostDesign, applyHostPrices, hostCatalog, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, pitchForGcr } from '../src/engine/host.js';
+import { HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, applyHostDesign, applyHostPrices, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, pitchForGcr } from '../src/engine/host.js';
 import { tableDims } from '../src/engine/layout.js';
 
 // 견적기 기본 설계 조건(100 MW, 640 Wp, 스트링 인버터 300 kW, 스테이션 6.6 MVA)
@@ -454,4 +454,66 @@ test('케이블 목록: 견적기가 단가를 매길 계열과 굵기를 모두
     assert.ok(f.material === 'Cu' || f.material === 'Al');
   }
   assert.equal(cat.find((f) => f.id === 'mv33-al').kvClass, '33');
+});
+
+test('견적기가 고른 모듈·인버터의 전기 사양: 준 값은 그대로 쓰고, 안 준 값은 전처럼 어림한다', () => {
+  const SPEC = { moduleVmp: 41.2, moduleImp: 15.54, moduleIsc: 16.45, inverterMaxKva: 330, inverterAcV: 690 };
+  // 주지 않으면 따르는 변수가 없고(잠그지 않는다), 전류는 모듈 출력에 비례해 어림한다
+  assert.deepEqual(hostElec(HOST), {});
+  const base = clone(DEFAULT_PARAMS);
+  applyHostDesign(base, HOST, { seedStations: true });
+  assert.ok(Math.abs(base.module.isc / DEFAULT_PARAMS.module.isc - 640 / DEFAULT_PARAMS.module.watt) < 0.002);
+  assert.equal(base.module.vmp, DEFAULT_PARAMS.module.vmp);
+  assert.equal(base.inverter.acVoltage, DEFAULT_PARAMS.inverter.acVoltage);
+
+  // 주면 그 값이 들어가고, 그 변수들이 잠글 목록이 된다
+  const p = clone(DEFAULT_PARAMS);
+  assert.equal(applyHostDesign(p, { ...HOST, ...SPEC }, { seedStations: true }), true);
+  assert.deepEqual([p.module.vmp, p.module.imp, p.module.isc, p.inverter.maxKva, p.inverter.acVoltage], [41.2, 15.54, 16.45, 330, 690]);
+  assert.deepEqual(Object.keys(hostElec({ ...HOST, ...SPEC })).sort(), ['inverter.acVoltage', 'inverter.maxKva', 'module.imp', 'module.isc', 'module.vmp']);
+  assert.equal(applyHostDesign(p, { ...HOST, ...SPEC }), false);
+  // 정리(normalizeParams)를 거쳐도 그대로다
+  const n = normalizeParams(p);
+  assert.deepEqual([n.module.vmp, n.module.imp, n.module.isc, n.inverter.maxKva, n.inverter.acVoltage], [41.2, 15.54, 16.45, 330, 690]);
+
+  // 계산에 실제로 쓰인다: 단락 전류가 크면 스트링 케이블의 설계 전류가, 교류 전압이 낮으면 저압 케이블의 전류가 커진다
+  const r0 = evaluate(base);
+  const r1 = evaluate(p);
+  assert.equal(r1.totals.nStrings, r0.totals.nStrings);
+  assert.equal(r1.totals.nDevices, r0.totals.nDevices);
+  const lossDc = (r) => r.boq.filter((b) => b.cat === 'dcString').reduce((s, b) => s + b.cableLen, 0);
+  assert.ok(lossDc(r1) > 0 && Math.abs(lossDc(r1) - lossDc(r0)) < 1e-6, '경로는 그대로다');
+  assert.notEqual(JSON.stringify(r1.boq.map((b) => [b.cat, b.size, b.parallel])) + r1.totals.lossW.toFixed(3), JSON.stringify(r0.boq.map((b) => [b.cat, b.size, b.parallel])) + r0.totals.lossW.toFixed(3));
+
+  // 일부만 주면 준 것만 따른다. 모듈 출력이 바뀌면 안 준 값은 출력에 비례해 어림한다
+  const q = clone(DEFAULT_PARAMS);
+  applyHostDesign(q, { ...HOST, moduleIsc: 16.45 });
+  assert.equal(q.module.isc, 16.45);
+  assert.ok(Math.abs(q.module.imp / DEFAULT_PARAMS.module.imp - 640 / DEFAULT_PARAMS.module.watt) < 0.002);
+  assert.deepEqual(hostElec({ ...HOST, moduleIsc: 16.45 }), { 'module.isc': 16.45 });
+
+  // 받는 범위 밖이거나 숫자가 아니면 받지 않는다. 최대 피상전력이 정격보다 작아도 받지 않는다
+  const bad = { ...HOST, moduleVmp: 0, moduleImp: 'x', moduleIsc: 80, inverterMaxKva: 250, inverterAcV: 22900 };
+  assert.deepEqual(hostElec(bad), {});
+  const b = clone(base);
+  assert.equal(applyHostDesign(b, bad), false);
+  assert.deepEqual(b, base);
+  assert.deepEqual(hostElec({ ...HOST, inverterMaxKva: 300 }), { 'inverter.maxKva': 300 });
+  assert.deepEqual(hostElec(null), {});
+
+  // 센트럴 인버터면 인버터 값은 받지 않는다(모듈 값은 받는다)
+  const cen = { ...HOST, ...SPEC, inverterType: 'central', inverterKw: 4400 };
+  assert.deepEqual(Object.keys(hostElec(cen)).sort(), ['module.imp', 'module.isc', 'module.vmp']);
+  const c = clone(DEFAULT_PARAMS);
+  applyHostDesign(c, cen, { seedStations: true });
+  assert.equal(c.module.isc, 16.45);
+  assert.equal(c.inverter.acVoltage, DEFAULT_PARAMS.inverter.acVoltage);
+
+  // 주던 값을 안 주게 되면 마지막 값이 남고(잠금만 풀린다), 그 뒤 모듈 출력이 바뀌면 거기서 비례해 어림한다
+  const u = clone(p);
+  assert.equal(applyHostDesign(u, HOST), false);
+  assert.equal(u.module.isc, 16.45);
+  applyHostDesign(u, { ...HOST, moduleW: 720 });
+  assert.ok(Math.abs(u.module.isc - 16.45 * 720 / 640) < 0.006);
+  assert.equal(u.module.vmp, 41.2);
 });

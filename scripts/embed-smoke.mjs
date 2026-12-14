@@ -72,7 +72,7 @@ try {
   // 목록의 모든 굵기에 단가를 매긴 단가표(시험용: ㎟ 당 100원, 그중 절반이 금속분)
   const prices = { cu0: 20000, al0: 5000, label: '시험 단가', items: {} };
   for (const f of ready.catalog) for (const s of f.sizes) prices.items[`${f.id}|${s}`] = { p: 1000 + s * 100, cu: f.material === 'Cu' ? s * 50 : 0, al: f.material === 'Al' ? s * 50 : 0 };
-  await a.page.evaluate(([design, pr]) => window.send('init', { state: null, design, prices: pr, theme: 'light' }), [DESIGN, prices]);
+  await a.page.evaluate(([design, pr]) => window.send('init', { state: null, design, prices: pr, theme: 'light', vars: { '--accent': '#1d55c4', '--on-accent': '#ffffff', '--r': '8px', '--bg': 'url(javascript:1)', 'color': 'red', '--x;y': '1px' } }), [DESIGN, prices]);
   await a.frame.waitForSelector('.kpi', { timeout: 20000 });
   await a.page.waitForFunction(() => window.count('result') > 0 && window.count('state') > 0, null, { timeout: 20000 });
 
@@ -99,6 +99,45 @@ try {
   check(ui.cu === 20000, '금속 단가가 단가표 기준값을 따름');
   check(ui.topHidden && ui.theme === 'light', '머리말을 숨기고, 바깥에서 정한 바탕(밝게)을 따름');
   check(ui.noteShown && /견적기의 설계 조건/.test(ui.note) && /시험 단가/.test(ui.note), '안내 줄에 설계 조건·단가 출처 표시');
+  // 화면 정리: 안내는 입력 패널 안(머리에 한 줄, 맨 아래에 풀어서), 잠긴 값은 입력칸 없이 글자로, 배선도 카드는 첫 화면에 다 들어온다
+  const look = await a.frame.evaluate(() => {
+    const cs = (e) => getComputedStyle(e);
+    const dc = document.getElementById('f-layout-dcMWp');
+    const free = document.getElementById('f-station-count');
+    const card = document.querySelector('.mapcard').getBoundingClientRect();
+    const root = document.documentElement;
+    return {
+      hint: document.getElementById('host-hint').hidden ? '' : document.getElementById('host-hint').textContent,
+      noteInPanel: !!document.querySelector('aside.params > #host-note') && !document.querySelector('#app > #host-note'),
+      lockedBorder: cs(dc).borderTopColor,
+      freeBorder: cs(free).borderTopColor,
+      lockedSeg: [...document.querySelectorAll('#f-inverter-type .seg-b')].filter((b) => cs(b).display !== 'none').map((b) => b.textContent).join('|'),
+      cardBottom: Math.round(card.bottom),
+      cardTop: Math.round(card.top),
+      frameH: window.innerHeight,
+      mapH: Math.round(document.querySelector('.map').getBoundingClientRect().height),
+      accent: root.style.getPropertyValue('--accent'),
+      radius: root.style.getPropertyValue('--r'),
+      bg: root.style.getPropertyValue('--bg'),
+      other: root.style.getPropertyValue('color') + root.style.getPropertyValue('--x;y'),
+      segOn: cs(document.querySelector('#f-inverter-placement .seg-b.on')).backgroundColor,
+    };
+  });
+  check(/견적기에서 정합니다/.test(look.hint) && look.noteInPanel, '안내는 입력 패널 머리에 한 줄, 맨 아래에 풀어서 (배선도 위 띠 없음)');
+  check(look.lockedBorder === 'rgba(0, 0, 0, 0)' && look.freeBorder !== 'rgba(0, 0, 0, 0)' && look.lockedSeg === '스트링 인버터', `잠긴 값은 입력칸 없이 글자로만 보임 (형식: ${look.lockedSeg})`);
+  check(look.cardTop >= 0 && look.cardBottom <= look.frameH && look.mapH >= 500, `배선도 카드가 첫 화면에 다 들어옴 (틀 ${look.frameH}px, 카드 ${look.cardTop}~${look.cardBottom}px, 배선도 ${look.mapH}px)`);
+  check(look.accent === '#1d55c4' && look.radius === '8px' && look.bg === '' && look.other === '' && look.segOn === 'rgb(29, 85, 196)', `바깥 프로그램이 준 색·모서리를 따르고, 꼴이 맞지 않는 값은 받지 않음 (고른 단추 ${look.segOn})`);
+  // 색은 설계 조건 알림으로도 다시 줄 수 있다: 준 것만 남고(안 준 것은 지워짐), vars 를 아예 안 주면 그대로 둔다
+  const rootVars = () => a.frame.evaluate(() => ['--accent', '--on-accent', '--r'].map((k) => document.documentElement.style.getPropertyValue(k)).join(','));
+  await a.page.evaluate((design) => window.send('design', { design, vars: { '--accent': '#0a7a55' } }), DESIGN);
+  await a.frame.waitForFunction(() => document.documentElement.style.getPropertyValue('--accent') === '#0a7a55', null, { timeout: 10000 });
+  const vars1 = await rootVars();
+  await a.page.evaluate((design) => window.send('design', { design }), DESIGN);
+  await a.page.waitForTimeout(200);
+  const vars2 = await rootVars();
+  await a.page.evaluate((design) => window.send('design', { design, vars: { '--accent': '#1d55c4', '--on-accent': '#ffffff', '--r': '8px' } }), DESIGN);
+  await a.frame.waitForFunction(() => document.documentElement.style.getPropertyValue('--r') === '8px', null, { timeout: 10000 });
+  check(vars1 === '#0a7a55,,' && vars2 === vars1 && (await rootVars()) === '#1d55c4,#ffffff,8px', '색·모서리는 설계 조건 알림으로 다시 줄 수 있고, 안 준 것은 지워짐');
   check(ui.lockedDc && ui.lockedKw && ui.lockedType && ui.lockedCu, '바깥에서 정하는 입력(용량·인버터·금속 단가)은 잠김');
   check(ui.freeStations, '수배전반 수는 여기서 바꿀 수 있음');
   check(ui.freePitch, '지면피복률을 받지 않았으면 행 간격도 여기서 바꿀 수 있음');
@@ -123,7 +162,7 @@ try {
   await a.page.waitForFunction(([s, r]) => window.count('state') > s && window.count('result') > r, before, { timeout: 15000 });
   const res2 = await a.page.evaluate(() => window.last('result'));
   check(res2.export.counts.stations === 12, '수배전반 수를 바꾸면 새 결과가 나감');
-  await a.frame.click('.scn-tab.on .scn-act:has-text("복제")');
+  await a.frame.click('#scn-acts .scn-act:has-text("복제")');
   await a.frame.waitForFunction(() => window.__pv.state.scenarios.length === 5);
   await a.page.waitForTimeout(700);
   const saved = await a.page.evaluate(() => window.last('state').state);
@@ -241,6 +280,24 @@ try {
   const lockS = await a.frame.evaluate(() => ({ locked: document.getElementById('f-cables-slack').disabled, all: window.__pv.state.scenarios.every((sc) => sc.params.cables.slack === 1.2), stations: window.__pv.state.scenarios.find((sc) => sc.id === window.__pv.state.activeId).params.station.count }));
   const kmAfter = resS.export.cables.reduce((t, c) => t + c.conductorM, 0);
   check(lockS.locked && lockS.all && kmAfter > kmBefore * 1.08 && lockS.stations === 12, `케이블 여장률 20%: 모든 안에 적용되고 케이블이 늘어남 (${(kmBefore / 1000).toFixed(0)} → ${(kmAfter / 1000).toFixed(0)} km), 수배전반 수는 그대로`);
+
+  // 고른 모듈·인버터의 전기 사양을 받으면 모든 안이 그 값을 쓰고 그 입력만 잠긴다. 다시 안 주면 잠금이 풀린다
+  const elecFree = await a.frame.evaluate(() => ['f-module-vmp', 'f-module-imp', 'f-module-isc', 'f-inverter-maxKva', 'f-inverter-acVoltage'].map((id) => document.getElementById(id).disabled));
+  const nResE = await a.page.evaluate(() => window.count('result'));
+  const DESIGN_S = { ...DESIGN, dcMWp: 80, gcr: 0.4, inverters: 266, tilt: 30, plants: 0, slack: 1.2 };
+  await a.page.evaluate((design) => window.send('design', { design }), { ...DESIGN_S, moduleVmp: 41.2, moduleIsc: 16.45, inverterMaxKva: 330, inverterAcV: 690 });
+  await a.page.waitForFunction((n) => window.count('result') > n, nResE, { timeout: 20000 });
+  const lockE = await a.frame.evaluate(() => ({
+    locked: ['f-module-vmp', 'f-module-imp', 'f-module-isc', 'f-inverter-maxKva', 'f-inverter-acVoltage'].map((id) => document.getElementById(id).disabled),
+    title: document.getElementById('f-module-isc').closest('.f').title + ' / ' + document.getElementById('f-inverter-maxKva').closest('.f').title,
+    all: window.__pv.state.scenarios.every((sc) => sc.params.module.vmp === 41.2 && sc.params.module.isc === 16.45 && sc.params.inverter.maxKva === 330 && sc.params.inverter.acVoltage === 690),
+    shown: document.getElementById('f-module-isc').value,
+  }));
+  check(elecFree.every((x) => !x) && lockE.locked.join() === 'true,false,true,true,true' && /모듈/.test(lockE.title) && /인버터/.test(lockE.title) && lockE.all && Number(lockE.shown) === 16.45, `모듈·인버터 전기 사양을 받으면 모든 안에 적용되고 준 입력만 잠김 (${lockE.locked.join()})`);
+  await a.page.evaluate((design) => window.send('design', { design }), DESIGN_S);
+  await a.frame.waitForFunction(() => !document.getElementById('f-module-isc').disabled, null, { timeout: 20000 });
+  const freeE = await a.frame.evaluate(() => ({ locked: ['f-module-vmp', 'f-module-isc', 'f-inverter-maxKva', 'f-inverter-acVoltage'].some((id) => document.getElementById(id).disabled), kept: window.__pv.state.scenarios.every((sc) => sc.params.module.isc === 16.45) }));
+  check(!freeE.locked && freeE.kept, '전기 사양을 다시 안 주면 잠금이 풀리고 마지막 값이 남음');
 
   // 지금 보고 있지 않은 안의 물량도 달라고 할 수 있다
   const other = await a.frame.evaluate(() => {

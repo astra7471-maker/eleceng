@@ -58,10 +58,10 @@ async function open(width, height, scheme) {
   check(overflow <= 0, `가로 넘침 없음 (${overflow}px)`);
 
   // 수배전반 수 변경 → 결과가 바뀌는지
-  const before = await page.locator('.titleblock').innerText();
+  const before = await page.locator('#sec-station .sec-sum').innerText();
   await page.fill('#f-station-count', '32');
   await page.waitForTimeout(600);
-  const after = await page.locator('.titleblock').innerText();
+  const after = await page.locator('#sec-station .sec-sum').innerText();
   check(before !== after && /32대/.test(after), '수배전반 수 32 로 변경 반영');
 
   // 인버터 배치 전환
@@ -153,6 +153,41 @@ async function open(width, height, scheme) {
     await page.waitForTimeout(350);
   };
 
+  // 배선도 둘레: 표시 단추가 범례를 겸하고, 아래에는 기호 범례와 내보내기만 둔다
+  const chipOf = (label) =>
+    page.evaluate((label) => {
+      const b = [...document.querySelectorAll('#map-tools .chip')].find((c) => c.querySelector('.chip-t') && c.querySelector('.chip-t').textContent === label);
+      return b ? { on: b.getAttribute('aria-pressed') === 'true', note: b.querySelector('.chip-n') ? b.querySelector('.chip-n').textContent : '' } : null;
+    }, label);
+  const frame0 = await at(() => ({
+    chips: [...document.querySelectorAll('#map-tools .chip .chip-t')].map((e) => e.textContent).join(' | '),
+    legend: document.querySelector('#map-legend').textContent,
+    foot: !!document.querySelector('.map-foot #map-legend') && !!document.querySelector('.map-foot #dxf-copy'),
+    acts: [...document.querySelectorAll('#scn-acts .scn-act')].map((e) => e.textContent).join(' | '),
+    inTab: document.querySelectorAll('.scn-tab .scn-act').length,
+    zones: window.__pv.state.layers.zones,
+    kpiCols: getComputedStyle(document.querySelector('#kpis')).gridTemplateColumns.split(' ').length,
+  }));
+  check(frame0.chips === 'DC 스트링 | 저압 AC | 22.9kV | 인버터 | 구역 색 | 이름표', `표시 단추 = 범례 (${frame0.chips})`);
+  check(/수배전반/.test(frame0.legend) && /변전소\(연계점\)/.test(frame0.legend) && frame0.foot && !(await at(() => !!document.querySelector('.titleblock, .tb-cells'))), '배선도 아래에는 기호 범례와 DXF 내보내기만 (표제란 없음)');
+  check(frame0.acts === '이름 바꾸기 | 복제 | 삭제' && frame0.inTab === 0, '이름 바꾸기·복제·삭제는 탭 줄 오른쪽에 따로 둠');
+  check(frame0.kpiCols === 6, '핵심 수치 여섯 칸이 한 줄');
+  // 구역 색은 끈 채로 시작하고, 켜면 수배전반별 색이 칠해진다
+  const zoneOff = await chipOf('구역 색');
+  check(frame0.zones === false && zoneOff && !zoneOff.on, '구역 색은 끈 채로 시작');
+  // DC 스트링: 넓게 볼 때는 숨기고(단추에 안내), 확대하면 행마다 나타난다
+  const dcFar = await chipOf('DC 스트링');
+  const farShown = await at(() => window.__pv.map.dcShown);
+  for (let i = 0; i < 4; i++) await page.locator('#map-tools .chip.sq', { hasText: '+' }).click();
+  await page.waitForTimeout(250);
+  const dcNear = await chipOf('DC 스트링');
+  const nearShown = await at(() => window.__pv.map.dcShown);
+  check(dcFar.on && /확대하면 보임/.test(dcFar.note) && !farShown && dcNear.on && dcNear.note === '' && nearShown, 'DC 스트링은 넓게 볼 때 숨기고(단추에 “확대하면 보임”), 확대하면 나타남');
+  await page.screenshot({ path: join(outDir, '06b-map-zoom.png') });
+  await page.locator('#map-tools .chip.sq', { hasText: '맞춤' }).click();
+  await page.waitForTimeout(250);
+  check(!(await at(() => window.__pv.map.dcShown)) && /확대하면 보임/.test((await chipOf('DC 스트링')).note), '맞춤으로 돌아오면 다시 큰 줄기만');
+
   // 수배전반 위에 올리면 툴팁, 누르면 선택, 끌면 수동 위치
   const s0 = await screenOf('result.stations[4]');
   await page.mouse.move(s0.x, s0.y);
@@ -165,6 +200,7 @@ async function open(width, height, scheme) {
   const lenBefore = await at(() => window.__pv.result.stations[4].colLen);
   const s0b = await screenOf('result.stations[4]');
   check(Math.abs(s0b.y - s0.y) < 1, '선택해도 배선도가 밀리지 않음');
+  await page.screenshot({ path: join(outDir, '06c-map-selected.png') });
   await drag(s0b, 90, -70);
   const st = await at(() => ({ manual: window.__pv.result.stations[4].manual, len: window.__pv.result.stations[4].colLen, n: Object.keys(window.__pv.state.scenarios[0].params.station.overrides).length }));
   check(st.manual && st.n === 1 && Math.abs(st.len - lenBefore) > 1, `수배전반 끌어 옮김 → 저압 길이 ${Math.round(lenBefore)} → ${Math.round(st.len)} m`);
@@ -438,8 +474,8 @@ async function open(width, height, scheme) {
   const b = await snap();
   check(a.kv === 22.9 && b.kv === 33 && b.fam === 'mv33-cu' && b.stored === 'mv33-cu' && Math.abs(b.cap - 21.6) < 1e-9, `33kV 로 전환 → 케이블 ${b.fam}, 피더 한도 ${a.cap} → ${b.cap} MVA`);
   check(b.feeders < a.feeders && b.mvCost < a.mvCost && b.premium > 0 && Math.abs(b.station - a.station - b.premium) < 1 && b.errors === 0, `피더 ${a.feeders} → ${b.feeders}회선, 내부망 케이블 ${(a.mvCost / 1e8).toFixed(1)} → ${(b.mvCost / 1e8).toFixed(1)} 억원, 설비 할증 ${(b.premium / 1e8).toFixed(1)} 억원`);
-  const texts = await at(() => ({ sec: document.querySelector('#sec-station .sec-title').textContent, kpi: document.querySelector('#kpis').textContent, legend: document.querySelector('.tb-legend').textContent, chips: document.querySelector('#map-tools').textContent, amps: document.querySelector('#sec-mv').textContent }));
-  check(/33kV 수배전반/.test(texts.sec) && /33kV/.test(texts.kpi) && !/22\.9kV/.test(texts.kpi) && /33kV/.test(texts.legend) && /33kV/.test(texts.chips), '입력 패널·핵심 수치·범례·표시 단추가 33kV 로 바뀜');
+  const texts = await at(() => ({ sec: document.querySelector('#sec-station .sec-title').textContent, kpi: document.querySelector('#kpis').textContent, chips: document.querySelector('#map-tools').textContent, amps: document.querySelector('#sec-mv').textContent }));
+  check(/33kV 수배전반/.test(texts.sec) && /33kV/.test(texts.kpi) && !/22\.9kV/.test(texts.kpi) && /33kV/.test(texts.chips), '입력 패널·핵심 수치·표시 단추(범례를 겸함)가 33kV 로 바뀜');
   check(/21\.6 MVA = 378 A/.test(texts.amps), '피더 한도를 전류로 함께 표시 (21.6 MVA = 378 A)');
   // 전압 비교: 다른 전압으로 바꿨을 때의 총비용 차이가 실제 계산과 같다
   await page.waitForFunction(() => /22\.9kV 로 바꾸면/.test(document.querySelector('#mv-volt-note').textContent), null, { timeout: 15000 });
@@ -512,7 +548,7 @@ async function open(width, height, scheme) {
   await page.addInitScript(() => {
     if (sessionStorage.getItem('pv-test-seeded')) return;
     sessionStorage.setItem('pv-test-seeded', '1');
-    localStorage.setItem('pv-cable-planner:v2', JSON.stringify({ scenarios: [{ id: 'old1', params: { v: 3, name: '내 검토안', station: { count: 16 }, mv: { voltageKv: 22.9, feederMaxMva: 12 }, cables: { mv: { family: 'mv-al' } } } }], activeId: 'old1', opt: { objective: 'total', stations: '12, 16', maxMva: 8.7, sel: { placement: ['roadside'], collector: [], mvFamily: ['mv-cu', 'mv-al'], topology: [], sizing: [] } } }));
+    localStorage.setItem('pv-cable-planner:v2', JSON.stringify({ scenarios: [{ id: 'old1', params: { v: 3, name: '내 검토안', station: { count: 16 }, mv: { voltageKv: 22.9, feederMaxMva: 12 }, cables: { mv: { family: 'mv-al' } } } }], activeId: 'old1', opt: { objective: 'total', stations: '12, 16', maxMva: 8.7, sel: { placement: ['roadside'], collector: [], mvFamily: ['mv-cu', 'mv-al'], topology: [], sizing: [] } }, layers: { zones: true, dc: true, labels: false } }));
   });
   await page.goto(url);
   await page.waitForSelector('.kpi');
@@ -525,6 +561,17 @@ async function open(width, height, scheme) {
   check(names.length === 2 && /내 검토안/.test(names[0]) && /33kV/.test(names[1]), `예전 저장 목록에 33kV 예시가 덧붙음 (${names.map((t) => t.split('\n')[0]).join(' / ')})`);
   check(kept.n === 16 && kept.cap === 12 && kept.fam === 'mv-al' && kept.kv === 22.9, '저장돼 있던 시나리오의 값은 그대로');
   check(Array.isArray(kept.sel) && kept.sel.length === 2, '최적화 선택지에 내부망 전압이 기본으로 들어감');
+  // 구역 색을 기본으로 켜 두던 때의 저장본: 구역 색만 한 번 끄고, 다른 표시 설정은 그대로 둔다
+  const lay0 = await page.evaluate(() => ({ ...window.__pv.state.layers }));
+  check(lay0.zones === false && lay0.labels === false && lay0.dc === true, '예전 저장본의 구역 색은 한 번만 끄고 다른 표시 설정은 그대로');
+  // 다시 켜면 그 뒤로는 켠 대로 남는다
+  await page.locator('#map-tools .chip', { hasText: '구역 색' }).click();
+  await page.waitForTimeout(700);
+  await page.reload();
+  await page.waitForSelector('.kpi');
+  await page.waitForTimeout(400);
+  const lay1 = await page.evaluate(() => ({ zones: window.__pv.state.layers.zones, rev: JSON.parse(localStorage.getItem('pv-cable-planner:v2')).uiRev }));
+  check(lay1.zones === true && lay1.rev === 2, '구역 색을 다시 켜면 새로 고쳐도 켠 대로 남음');
   await page.locator('.scn-name', { hasText: '33kV' }).click();
   await page.waitForTimeout(500);
   // 삭제는 3.5초 안에 두 번 눌러야 한다. 기계가 바빠 그 시간을 넘기면 한 번 더 시도한다.

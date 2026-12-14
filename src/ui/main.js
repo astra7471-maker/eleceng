@@ -1,6 +1,6 @@
 // 화면 조립과 상태 관리
 
-import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, familyOf, getPath, hostCatalog, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, migrateParams, mvClassOf, mvName, normalizeParams, optimizeDesign, parcelMode, runSweep, sensitivity, setMvVoltage, setPath, summarize } from '../engine/index.js';
+import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, familyOf, getPath, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, migrateParams, mvClassOf, mvName, normalizeParams, optimizeDesign, parcelMode, runSweep, sensitivity, setMvVoltage, setPath, summarize } from '../engine/index.js';
 import { connectHost, isEmbedded } from './embed.js';
 import { toDxf } from './exporters.js';
 import { parseBoundary } from './geoimport.js';
@@ -14,7 +14,7 @@ import { SECTIONS, SERIES, SWEEP_AXES, SWEEP_SERIES } from './schema.js';
 const STANDALONE = typeof __STANDALONE__ !== 'undefined' && __STANDALONE__;
 // 견적기 화면 안에 들어가 있으면 저장과 공통 설계 조건을 바깥 프로그램이 맡는다 (embed.js)
 const EMBED = isEmbedded();
-const host = { link: null, design: null, prices: null, started: false };
+const host = { link: null, design: null, prices: null, started: false, vars: null };
 const STORE_KEY = 'pv-cable-planner:v2';
 const OLD_STORE_KEY = 'pv-cable-planner:v1';
 const TABS = [
@@ -31,6 +31,7 @@ let uidSeq = 0;
 const uid = () => `s${Date.now().toString(36)}${(uidSeq++).toString(36)}`;
 
 const SEED_REV = 2; // 예시 묶음의 판. 2: 33kV 내부망 예시 추가
+const UI_REV = 2; // 화면 기본값의 판. 2: 배선도의 구역 색을 끈 채로 시작(고른 수배전반의 구역만 칠한다)
 const SEED_33 = '예시 D · 33kV 내부망';
 
 function seedScenarios(prefix = '예시') {
@@ -49,7 +50,7 @@ const state = {
   scenarios: [],
   activeId: '',
   tab: 'boq',
-  layers: { zones: true, dc: true, col: true, mv: true, devices: true, labels: true, parcels: true },
+  layers: { zones: false, dc: true, col: true, mv: true, devices: true, labels: true, parcels: true },
   open: { site: true, inverter: true, station: true, mv: true, cables: false, econ: false },
   sweep: { axis: 'stations', series: 'placement', view: 'cost', values: {} },
   compareView: 'cost',
@@ -97,6 +98,8 @@ function restore(d, cur) {
     state.activeId = d.activeId;
     if (TABS.some((t) => t[0] === d.tab)) state.tab = d.tab;
     Object.assign(state.layers, d.layers || {});
+    // 구역 색을 기본으로 켜 두던 때의 저장본이면 한 번만 끈다(그 뒤로는 고른 대로 둔다)
+    if ((Number(d.uiRev) || 1) < UI_REV) state.layers.zones = false;
     Object.assign(state.open, d.open || {});
     if (d.sweep) Object.assign(state.sweep, d.sweep, { values: { ...(d.sweep.values || {}) } });
     if (d.compareView) state.compareView = d.compareView;
@@ -138,11 +141,12 @@ function lockedHint(path) {
   if (host.design && hostTilt(host.design) !== null && HOST_TILT_PATHS.includes(path)) return '견적기의 모듈 경사각을 따릅니다. 설계 조건 › 상세 설계변수에서 바꾸세요';
   if (host.design && hostSlack(host.design) !== null && HOST_SLACK_PATHS.includes(path)) return '견적기의 케이블 여장률을 따릅니다. 배선 계획 탭 위쪽에서 바꾸세요';
   if (host.design && hostPlants(host.design) > 0 && HOST_PLANT_PATHS.includes(path)) return '단위 발전소로 나눈 단지입니다. 수배전반 수는 발전소 수이고 수배전반마다 기기 수가 같습니다(견적기의 설계 조건에서 바꾸세요)';
+  if (host.design && path in hostElec(host.design)) return path.startsWith('module.') ? '견적기에서 고른 모듈의 값입니다. 설계 조건 › 상세 설계변수에서 바꾸세요' : '견적기에서 고른 인버터의 값입니다. 전기 설계 › LV 에서 바꾸세요';
   if (host.prices && HOST_PRICE_PATHS.includes(path)) return '견적기의 금속 시세(케이블 단가 기준월)를 따릅니다';
   return '';
 }
 
-const snapshot = () => ({ seedRev: SEED_REV, scenarios: state.scenarios, activeId: state.activeId, tab: state.tab, layers: state.layers, open: state.open, sweep: state.sweep, compareView: state.compareView, opt: state.opt });
+const snapshot = () => ({ seedRev: SEED_REV, uiRev: UI_REV, scenarios: state.scenarios, activeId: state.activeId, tab: state.tab, layers: state.layers, open: state.open, sweep: state.sweep, compareView: state.compareView, opt: state.opt });
 
 function stripNormalized(params) {
   const p = normalizeParams(migrateParams(params));
@@ -173,11 +177,12 @@ const active = () => state.scenarios.find((s) => s.id === state.activeId) || sta
 // ── 뼈대 ──────────────────────────────────────────────────────────
 const el = {
   scn: h('div', { class: 'scn', id: 'scenarios', role: 'tablist', 'aria-label': '시나리오' }),
+  scnActs: h('div', { class: 'scn-acts', id: 'scn-acts', role: 'group', 'aria-label': '지금 보는 안' }),
   params: h('div', { class: 'params-body', id: 'params' }),
   mapBox: h('div', { class: 'map', id: 'map' }),
   tools: h('div', { class: 'map-tools', id: 'map-tools' }),
   inspect: h('div', { class: 'inspect', id: 'inspect', hidden: true }),
-  title: h('div', { class: 'titleblock', id: 'titleblock' }),
+  legend: h('div', { class: 'tb-legend', id: 'map-legend', 'aria-label': '범례' }),
   mapExport: h('div', { class: 'map-export', id: 'map-export' }),
   kpis: h('section', { class: 'kpis', id: 'kpis', 'aria-label': '핵심 수치' }),
   warnings: h('section', { class: 'warnings', id: 'warnings', hidden: true }),
@@ -186,6 +191,8 @@ const el = {
   data: h('div', { class: 'data-body' }),
   fatal: h('div', { class: 'fatal', id: 'fatal', hidden: true, role: 'alert' }),
   hostNote: h('p', { class: 'host-note', id: 'host-note', hidden: true }),
+  hostHint: h('span', { class: 'host-hint', id: 'host-hint', hidden: true }),
+  foot: h('div', { class: 'map-foot' }),
 };
 
 function mount() {
@@ -197,14 +204,16 @@ function mount() {
       h('div', { class: 'brand' }, h('h1', { text: '태양광 단지 배선 비교기' }), h('p', { class: 'lede', text: '수배전반을 얼마나 나누는지, 내부망을 22.9kV 와 33kV 중 무엇으로 하는지, 인버터를 어디에 두는지, 케이블 종류와 굵기를 어떻게 잡는지에 따라 케이블 물량과 경로가 어떻게 달라지는지 비교합니다. 개념설계용이며 상세설계를 대신하지 않습니다.' })),
       h('details', { class: 'data', id: 'data-menu' }, h('summary', { text: '저장 · 불러오기' }), el.data),
     ),
-    h('div', { class: 'scn-bar' }, el.scn),
-    el.hostNote,
+    h('div', { class: 'scn-bar' }, el.scn, el.scnActs),
     el.fatal,
     h(
       'div',
       { class: 'work' },
-      h('aside', { class: 'params', 'aria-label': '설계 조건' }, h('h2', { class: 'params-h', text: '설계 조건' }), el.params),
-      h('main', { class: 'stage' }, h('section', { class: 'mapcard', 'aria-label': '배선도' }, el.tools, el.mapBox, el.inspect, el.title, el.mapExport), el.kpis, el.warnings, el.tabs, el.panel),
+      // 내장 모드의 안내(바깥 프로그램이 정하는 값·단가)는 입력 패널 머리와 맨 아래에 둔다
+      h('aside', { class: 'params', 'aria-label': '설계 조건' }, h('div', { class: 'params-h' }, h('h2', { text: '설계 조건' }), el.hostHint), el.params, el.hostNote),
+      // 배선도 카드: 위에는 표시 단추(범례를 겸한다)와 도구, 아래 한 줄에는 기호 범례와 내보내기.
+      // 수배전반이나 피더를 고르면 그 줄이 고른 것의 정보로 바뀐다(줄 수가 늘지 않아 아래 내용이 밀리지 않는다)
+      h('main', { class: 'stage' }, h('section', { class: 'mapcard', 'aria-label': '배선도' }, el.tools, el.mapBox, put(el.foot, el.inspect, el.legend, el.mapExport)), el.kpis, el.warnings, el.tabs, el.panel),
     ),
   );
 }
@@ -221,6 +230,10 @@ function renderHostNote() {
   else parts.push('케이블 단가는 이 화면의 추정식을 씁니다.');
   el.hostNote.textContent = parts.join(' ');
   el.hostNote.hidden = false;
+  // 잠긴 값은 입력칸 없이 글자로만 보여 준다(style.css 의 .locked). 그 까닭을 패널 머리에 한 줄로 적는다
+  el.hostHint.textContent = '입력칸 없는 값은 견적기에서 정합니다';
+  el.hostHint.title = el.hostNote.textContent;
+  el.hostHint.hidden = !host.design;
 }
 
 // ── 시나리오 탭 ───────────────────────────────────────────────────
@@ -237,7 +250,6 @@ function renderScenarios() {
         if (save && input.value.trim()) sc.params.name = input.value.trim();
         invalidateSummary(sc.id);
         renderScenarios();
-        renderTitle();
         if (state.tab === 'compare') renderTab();
         persist();
       };
@@ -254,42 +266,45 @@ function renderScenarios() {
     } else {
       tab.append(h('button', { type: 'button', class: 'scn-name', role: 'tab', 'aria-selected': on ? 'true' : 'false', text: sc.params.name, onClick: () => activate(sc.id) }));
     }
-    if (on && !ui.renaming) {
-      tab.append(
-        h('button', { type: 'button', class: 'scn-act', text: '이름', title: '이름 바꾸기', onClick: () => ((ui.renaming = true), renderScenarios()) }),
-        h('button', { type: 'button', class: 'scn-act', text: '복제', title: '이 안을 복제해 새 시나리오 만들기', onClick: () => addScenarioFrom(sc.params, `${sc.params.name} 복사`) }),
-      );
-      if (state.scenarios.length > 1) {
-        tab.append(
-          h('button', {
-            type: 'button',
-            class: `scn-act${ui.armedDelete ? ' danger' : ''}`,
-            text: ui.armedDelete ? '삭제 확인' : '삭제',
-            title: '이 시나리오 삭제',
-            onClick: () => {
-              if (!ui.armedDelete) {
-                ui.armedDelete = true;
-                renderScenarios();
-                setTimeout(() => {
-                  if (ui.armedDelete) {
-                    ui.armedDelete = false;
-                    renderScenarios();
-                  }
-                }, 3500);
-                return;
-              }
-              ui.armedDelete = false;
-              const idx = state.scenarios.findIndex((s) => s.id === sc.id);
-              state.scenarios.splice(idx, 1);
-              summaries.delete(sc.id);
-              activate(state.scenarios[Math.max(0, idx - 1)].id);
-            },
-          }),
-        );
-      }
-    }
     el.scn.append(tab);
   }
+  const cur = active();
+  const acts = [];
+  if (!ui.renaming) {
+    acts.push(
+      h('button', { type: 'button', class: 'scn-act', text: '이름 바꾸기', title: '지금 보는 안의 이름 바꾸기', onClick: () => ((ui.renaming = true), renderScenarios()) }),
+      h('button', { type: 'button', class: 'scn-act', text: '복제', title: '지금 보는 안을 복제해 새 안 만들기', onClick: () => addScenarioFrom(cur.params, `${cur.params.name} 복사`) }),
+    );
+    if (state.scenarios.length > 1) {
+      acts.push(
+        h('button', {
+          type: 'button',
+          class: `scn-act${ui.armedDelete ? ' danger' : ''}`,
+          text: ui.armedDelete ? '삭제 확인' : '삭제',
+          title: '지금 보는 안 삭제',
+          onClick: () => {
+            if (!ui.armedDelete) {
+              ui.armedDelete = true;
+              renderScenarios();
+              setTimeout(() => {
+                if (ui.armedDelete) {
+                  ui.armedDelete = false;
+                  renderScenarios();
+                }
+              }, 3500);
+              return;
+            }
+            ui.armedDelete = false;
+            const idx = state.scenarios.findIndex((x) => x.id === cur.id);
+            state.scenarios.splice(idx, 1);
+            summaries.delete(cur.id);
+            activate(state.scenarios[Math.max(0, idx - 1)].id);
+          },
+        }),
+      );
+    }
+  }
+  put(el.scnActs, acts);
 }
 
 function activate(id) {
@@ -360,7 +375,7 @@ function recompute() {
   map.setSelection(state.sel);
   map.setResult(result);
   renderInspect();
-  renderTitle();
+  renderLegend();
   renderKpis(el.kpis, result);
   renderWarnings(el.warnings, result);
   renderTab();
@@ -369,8 +384,8 @@ function recompute() {
 }
 
 // ── 배선도 도구막대 · 표제란 ──────────────────────────────────────
-// 도구막대를 다시 그려야 하는지 가리는 값: 내부망 전압 이름, 필지로 나눈 배치인지
-const toolsKey = () => (result ? `${result.mvName}|${result.site.parcels ? 1 : 0}` : '');
+// 도구막대를 다시 그려야 하는지 가리는 값: 내부망 전압 이름, 필지로 나눈 배치인지, 집전 방식(저압 AC · DC 간선), 인버터를 수배전반 옆에 모았는지
+const toolsKey = () => (result ? `${result.mvName}|${result.site.parcels ? 1 : 0}|${result.collector}|${result.atStation ? 1 : 0}` : '');
 
 /** 빠진 필지를 켜고 끈다(k 열, j 행). 땅은 모든 배선안이 함께 쓰므로 필지로 나눈 안에는 모두 적용한다. k 가 없으면 모두 되살린다 */
 function toggleParcel(k, j) {
@@ -392,25 +407,34 @@ function toggleParcel(k, j) {
   recompute();
 }
 function renderTools() {
+  const r = result;
+  const central = !!(r && r.collector === 'dcMain');
+  const parcels = !!(r && r.site.parcels);
+  // 표시 단추는 범례를 겸한다: [켜고 끄는 것, 이름, 설명, 기호]
   const layerDefs = [
-    ['zones', '구역 색', '수배전반별로 어레이를 다른 색으로'],
-    ['dc', 'DC 스트링', ''],
-    ['col', '집전', '인버터 → 변압기 저압 AC, 또는 접속반 → 인버터 DC 간선'],
-    ['mv', result ? result.mvName : '내부망', '수배전반과 변전소를 잇는 내부망(집전선로)'],
-    ['devices', '기기', '인버터·접속반'],
-    ['labels', '이름', ''],
+    ['dc', 'DC 스트링', '스트링에서 인버터(접속반)까지의 DC 케이블. 넓게 볼 때는 숨기고, 확대하면 행마다 나타납니다', 'ln'],
+    ['col', central ? 'DC 간선' : '저압 AC', central ? '접속반 → 인버터 DC 간선' : '인버터 → 변압기 저압 AC', 'ln'],
+    ['mv', r ? r.mvName : '내부망', '수배전반과 변전소를 잇는 내부망(집전선로)', 'ln thick'],
   ];
+  // 인버터를 수배전반 옆에 모은 안에는 따로 그릴 기기가 없다
+  if (!(r && r.atStation)) layerDefs.push(['devices', central ? '접속반' : '인버터', central ? '접속반 위치' : '인버터 위치', 'mk dv']);
+  // 필지로 나눈 배치는 필지 하나가 곧 수배전반 하나의 구역이라 구역 색이 필요 없다
+  if (!parcels) layerDefs.push(['zones', '구역 색', '수배전반별로 어레이를 다른 색으로 칠합니다. 꺼 두어도 수배전반을 누르면 그 구역이 칠해집니다', 'mk zn']);
+  layerDefs.push(['labels', '이름표', '수배전반 이름(T01…)과 변전소(S/S) 표시', 'mk nm']);
   // 필지로 나눈 배치일 때만: 필지 경계와 둑·농로·배수로 표시
-  const parcels = !!(result && result.site.parcels);
-  if (parcels) layerDefs.push(['parcels', '필지·둑', '경지정리 필지(발전소 하나씩)의 경계, 필지 사이 둑·농로·배수로, 빠진 필지']);
+  if (parcels) layerDefs.push(['parcels', '필지·둑', '경지정리 필지(발전소 하나씩)의 경계, 필지 사이 둑·농로·배수로, 빠진 필지', 'mk band']);
   // 필지로 나눈 배치에서는 부지 경계를 끌어 고치는 대신 필지를 하나씩 뺀다
   if ((ui.mapMode === 'site' && parcels) || (ui.mapMode === 'parcel' && !parcels)) {
     ui.mapMode = 'select';
     map.setMode('select');
   }
   ui.toolsKv = toolsKey();
-  const chips = layerDefs.map(([key, label, title]) => {
-    const b = h('button', { type: 'button', class: `chip${state.layers[key] ? ' on' : ''}`, 'aria-pressed': state.layers[key] ? 'true' : 'false', title: title || label }, ['dc', 'col', 'mv'].includes(key) ? h('i', { class: 'ln', style: { background: `var(${SERIES[key].color})` } }) : null, label);
+  const chips = layerDefs.map(([key, label, title, mark]) => {
+    const on = !!state.layers[key];
+    const swatch = h('i', { class: mark, style: key in SERIES ? { background: `var(${SERIES[key].color})` } : key === 'parcels' ? { background: 'var(--map-bund)' } : null });
+    // 켜 두었지만 지금 축척에서는 숨기는 것(DC 스트링)은 그렇다고 적어 준다
+    const zoomOnly = key === 'dc' && on && map && !map.dcShown;
+    const b = h('button', { type: 'button', class: `chip${on ? ' on' : ''}`, 'aria-pressed': on ? 'true' : 'false', title }, swatch, h('span', { class: 'chip-t', text: label }), zoomOnly ? h('span', { class: 'chip-n', text: '확대하면 보임' }) : null);
     b.addEventListener('click', () => {
       state.layers[key] = !state.layers[key];
       map.setLayers({ [key]: state.layers[key] });
@@ -434,15 +458,20 @@ function renderTools() {
     renderTools();
   });
   const zoom = (label, title, fn) => h('button', { type: 'button', class: 'chip sq', title, 'aria-label': title, text: label, onClick: fn });
-  put(el.tools, 
-    h('div', { class: 'tool-group', role: 'group', 'aria-label': '표시' }, chips),
+  put(
+    el.tools,
+    h('div', { class: 'tool-group layers', role: 'group', 'aria-label': '표시' }, h('span', { class: 'tool-l', text: '표시' }), chips),
     h(
       'div',
       { class: 'tool-group' },
       edit,
-      zoom('−', '축소', () => ((map.userMoved = true), map.zoomBy(1 / 1.4))),
-      zoom('+', '확대', () => ((map.userMoved = true), map.zoomBy(1.4))),
-      zoom('맞춤', '부지 전체 보기', () => ((map.userMoved = false), map.fit())),
+      h(
+        'div',
+        { class: 'tool-zoom', role: 'group', 'aria-label': '확대 · 축소' },
+        zoom('−', '축소', () => ((map.userMoved = true), map.zoomBy(1 / 1.4))),
+        zoom('+', '확대', () => ((map.userMoved = true), map.zoomBy(1.4))),
+        zoom('맞춤', '부지 전체 보기', () => ((map.userMoved = false), map.fit())),
+      ),
     ),
     ui.mapMode === 'site'
       ? h(
@@ -461,6 +490,7 @@ function renderTools() {
 function renderInspect() {
   const sel = state.sel;
   const r = result;
+  el.foot.classList.toggle('sel', !!(sel && r));
   if (!sel || !r) {
     el.inspect.hidden = true;
     clear(el.inspect);
@@ -505,35 +535,17 @@ function select(sel) {
   if (state.tab === 'stations') renderTab();
 }
 
-function renderTitle() {
+/** 배선도 아래의 기호 범례. 선(DC 스트링 · 집전 · 내부망)과 기기는 위의 표시 단추가 범례를 겸한다 */
+function renderLegend() {
   const r = result;
   if (!r) return;
-  const p = r.params;
-  const colLabel = r.collector === 'dcMain' ? 'DC 간선' : '저압 AC';
-  const cell = (label, value) => h('div', { class: 'tb-cell' }, h('span', { class: 'tb-l', text: label }), h('span', { class: 'tb-v', text: value }));
   const key = (cls, label, color) => h('span', { class: 'lg' }, h('i', { class: cls, style: color ? { background: `var(${color})` } : null }), label);
-  put(el.title, 
-    h(
-      'div',
-      { class: 'tb-legend', 'aria-label': '범례' },
-      key('ln', 'DC 스트링', '--s-dc'),
-      key('ln', colLabel, '--s-col'),
-      key('ln thick', r.mvName, '--s-mv'),
-      key('mk st', '수배전반'),
-      key('mk ss', '변전소(연계점)'),
-      r.atStation ? null : key('mk dv', r.collector === 'dcMain' ? '접속반' : '인버터'),
-      // 필지로 나눈 배치: 필지 사이 틈의 종류와 빠진 필지
-      r.site.parcels ? [key('mk band', `둑 ${num(r.site.parcel.bund, 1)} m`, '--map-bund'), key('mk band', `농로 ${num(r.site.parcel.road, 1)} m`, '--map-farm'), key('mk band', `배수로 ${num(r.site.parcel.drain, 1)} m`, '--map-drain'), r.site.skipped.length ? key('mk gone', `빠진 필지 ${num(r.site.skipped.length)}`) : null] : null,
-    ),
-    h(
-      'div',
-      { class: 'tb-cells' },
-      cell('시나리오', p.name),
-      cell('용량', `DC ${num(r.totals.dcKwp / 1000, 1)} MWp · AC ${num(r.totals.acKw / 1000, 1)} MW`),
-      cell('부지', `${num(r.totals.areaHa, 1)} ha · 구조물 ${num(r.totals.nTables)} · 스트링 ${num(r.totals.nStrings)}`),
-      cell(r.collector === 'dcMain' ? '접속반' : '인버터', r.collector === 'dcMain' ? `${num(r.totals.nDevices)}대 × 스트링 ${num(r.stringsPerDevice)}` : `${num(p.inverter.ratedKw)} kW × ${num(r.totals.nDevices)}대`),
-      cell('수배전반 · 내부망', `${num(r.totals.nStations)}대 × ${num(r.totals.stationKva / 1000, 2)} MVA · ${r.mvName} 피더 ${num(r.totals.nFeeders)}회선`),
-    ),
+  put(
+    el.legend,
+    key('mk st', '수배전반'),
+    key('mk ss', '변전소(연계점)'),
+    // 필지로 나눈 배치: 필지 사이 틈의 종류와 빠진 필지
+    r.site.parcels ? [key('mk band', `둑 ${num(r.site.parcel.bund, 1)} m`, '--map-bund'), key('mk band', `농로 ${num(r.site.parcel.road, 1)} m`, '--map-farm'), key('mk band', `배수로 ${num(r.site.parcel.drain, 1)} m`, '--map-drain'), r.site.skipped.length ? key('mk gone', `빠진 필지 ${num(r.site.skipped.length)}`) : null] : null,
   );
 }
 
@@ -543,20 +555,20 @@ function renderMapExport() {
   const name = () => `${(active().params.name || 'pv-cable').replace(/[\\/:*?"<>|]/g, '_')}.dxf`;
   const out = [];
   if (STANDALONE) {
-    const save = h('button', { type: 'button', class: 'btn small', id: 'dxf-save', text: 'DXF 저장' });
+    const save = h('button', { type: 'button', class: 'btn small quiet', id: 'dxf-save', text: 'DXF 저장', title: '구조물·DC 스트링까지 넣은 CAD 파일(DXF, 단위 m)을 저장합니다' });
     save.addEventListener('click', () => {
       download(name(), toDxf(result, true), 'application/dxf');
       status.textContent = '구조물·DC 스트링까지 포함한 DXF 를 저장했습니다 (단위 m).';
     });
     out.push(save);
   }
-  const copy = h('button', { type: 'button', class: 'btn small', id: 'dxf-copy', text: 'DXF 복사 (경로만)' });
+  const copy = h('button', { type: 'button', class: 'btn small quiet', id: 'dxf-copy', text: 'DXF 복사 (경로만)', title: '부지·도로·집전·내부망·기기 위치를 CAD 용 DXF 텍스트로 복사합니다' });
   copy.addEventListener('click', async () => {
     const text = toDxf(result, false);
     status.textContent = (await copyText(text)) ? '부지·도로·집전·내부망·기기 위치를 DXF 텍스트로 복사했습니다. 메모장에 붙여 .dxf 로 저장하면 CAD 에서 열립니다.' : '복사하지 못했습니다. 브라우저가 클립보드 쓰기를 막고 있습니다.';
   });
   out.push(copy);
-  put(el.mapExport, h('span', { class: 'tb-l', text: 'CAD 로 내보내기' }), out, status);
+  put(el.mapExport, status, out);
 }
 
 // ── 결과 탭 ───────────────────────────────────────────────────────
@@ -1186,6 +1198,7 @@ function start() {
         if ('prices' in msg) host.prices = msg.prices;
         renderHostNote();
         if (applyHost(false)) recompute();
+        else if (form) form.sync(); // 값은 그대로여도 잠글 입력이 달라졌을 수 있다(바깥에서 주던 값을 더는 안 주는 경우)
       },
       // 지금 보고 있지 않은 안의 물량도 달라고 할 수 있다(견적기가 반영해 둔 안을 다시 계산할 때)
       eval(msg) {
@@ -1216,9 +1229,23 @@ function start() {
   boot();
 }
 
-/** 바깥 프로그램이 밝은·어두운 바탕을 정해 주면 따른다(안 주면 운영체제 설정을 따른다) */
+/**
+ * 바깥 프로그램이 밝은·어두운 바탕을 정해 주면 따른다(안 주면 운영체제 설정을 따른다).
+ * vars 로 색·모서리 같은 CSS 변수(--이름: 값)를 넘겨 주면 그대로 써서 바깥 화면과 같은 차림이 된다
+ */
 function hostTheme(msg) {
-  if (msg && (msg.theme === 'light' || msg.theme === 'dark')) document.documentElement.dataset.theme = msg.theme;
+  const root = document.documentElement;
+  if (msg && (msg.theme === 'light' || msg.theme === 'dark')) root.dataset.theme = msg.theme;
+  if (!msg || !('vars' in msg)) return;
+  const next = {};
+  const vars = msg.vars && typeof msg.vars === 'object' ? msg.vars : {};
+  for (const [name, value] of Object.entries(vars)) {
+    // 이름은 이 화면이 쓰는 변수 꼴만, 값은 색·길이·글꼴 이름에 쓰이는 글자만 받는다
+    if (/^--[a-z][a-z0-9-]{0,30}$/.test(name) && typeof value === 'string' && value.length <= 120 && /^[#%(),.'"\w\s가-힣-]+$/.test(value)) next[name] = value.trim();
+  }
+  for (const name of Object.keys(host.vars || {})) if (!(name in next)) root.style.removeProperty(name);
+  for (const [name, value] of Object.entries(next)) root.style.setProperty(name, value);
+  host.vars = next;
 }
 
 /** 내장 모드: 바깥 프로그램이 준 저장 상태·설계 조건·단가표로 시작한다 */
@@ -1264,6 +1291,9 @@ function boot() {
       if (done || (result && result.ms < 90)) recompute();
     },
     toggleParcel,
+    detail() {
+      if (el.tools.firstChild) renderTools();
+    },
   });
   map.setLayers(state.layers);
   form = buildForm(el.params, SECTIONS, {

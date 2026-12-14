@@ -12,6 +12,11 @@
   --sel: #5b47c9;
   --on-ink: #fbfcfc;
   --shadow: 0 6px 18px rgba(18, 24, 28, 0.14);
+  /* 고른 것·주 단추의 바탕과 모서리. 다른 프로그램 안에 들어가면 그 프로그램이 제 값을 넘겨 줄 수 있다(main.js 의 hostTheme) */
+  --accent: var(--ink);
+  --on-accent: var(--on-ink);
+  --r: 4px;
+  --r-sm: 3px;
 
   /* 케이블 계열: 색은 대상에 고정 (DC 스트링 · 집전 · 22.9kV · 손실 · 트렌치 · 설비 · 동 · 알루미늄) */
   --s-dc: #2a78d6;
@@ -212,7 +217,7 @@ figure {
   cursor: pointer;
   padding: 6px 10px;
   border: 1px solid var(--line-2);
-  border-radius: 3px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   font-size: 13px;
   white-space: nowrap;
@@ -232,7 +237,7 @@ figure {
   padding: 12px;
   background: var(--surface);
   border: 1px solid var(--line-2);
-  border-radius: 4px;
+  border-radius: var(--r);
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
@@ -252,37 +257,48 @@ figure {
 }
 
 /* ── 시나리오 ── */
+/* 왼쪽에 안을 고르는 탭, 오른쪽에 지금 보는 안에 하는 일(이름 바꾸기 · 복제 · 삭제) */
 .scn-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+  justify-content: space-between;
   min-width: 0;
 }
 .scn {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
+  min-width: 0;
 }
 .scn-tab {
   display: inline-flex;
   align-items: stretch;
   max-width: 100%;
-  background: var(--surface);
-  border: 1px solid var(--line-2);
-  border-radius: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--r);
   overflow: hidden;
 }
 .scn-tab.on {
-  border-color: var(--ink);
-  box-shadow: inset 0 -2px 0 var(--ink);
+  background: var(--surface);
+  border-color: var(--line-2);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 .scn-name {
   border: 0;
   background: none;
-  padding: 6px 11px;
+  padding: 6px 12px;
   cursor: pointer;
   max-width: 34ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink-2);
+}
+.scn-tab:not(.on) .scn-name:hover {
+  background: var(--inset);
+  color: var(--ink);
 }
 .scn-tab.on .scn-name {
   color: var(--ink);
@@ -295,11 +311,16 @@ figure {
   width: 24ch;
   max-width: 60vw;
 }
+.scn-acts {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
 .scn-act {
   border: 0;
-  border-left: 1px solid var(--line);
   background: none;
-  padding: 0 9px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
   font-size: 12px;
   color: var(--ink-3);
   cursor: pointer;
@@ -307,7 +328,7 @@ figure {
 }
 .scn-act:hover {
   color: var(--ink);
-  background: var(--surface-2);
+  background: var(--inset);
 }
 .scn-act.danger,
 .btn.danger {
@@ -319,7 +340,7 @@ figure {
 .fatal {
   padding: 10px 12px;
   border: 1px solid var(--crit);
-  border-radius: 3px;
+  border-radius: var(--r-sm);
   background: var(--surface);
 }
 
@@ -343,16 +364,23 @@ figure {
   overflow: auto;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--r);
   min-width: 0;
 }
 .params-h {
+  display: flex;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 9px 12px 7px;
+  border-bottom: 1px solid var(--line);
+}
+.params-h h2 {
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.06em;
   color: var(--ink-3);
-  padding: 9px 12px 7px;
-  border-bottom: 1px solid var(--line);
 }
 @media (max-width: 900px) {
   .work {
@@ -481,7 +509,7 @@ figure {
   min-width: 0;
 }
 .f-l[title] {
-  text-decoration: underline dotted var(--line-2);
+  text-decoration: underline dotted var(--line);
   text-underline-offset: 3px;
   cursor: help;
 }
@@ -508,7 +536,7 @@ textarea {
   padding: 2px 7px;
   background: var(--surface);
   border: 1px solid var(--line-2);
-  border-radius: 3px;
+  border-radius: var(--r-sm);
 }
 input[type='number'] {
   text-align: right;
@@ -539,7 +567,7 @@ textarea:hover {
   width: 15px;
   height: 15px;
   margin: 0;
-  accent-color: var(--ink);
+  accent-color: var(--accent);
 }
 .f-seg {
   display: flex;
@@ -550,7 +578,7 @@ textarea:hover {
 .seg {
   display: flex;
   border: 1px solid var(--line-2);
-  border-radius: 3px;
+  border-radius: var(--r-sm);
   overflow: hidden;
 }
 .seg-b {
@@ -571,8 +599,8 @@ textarea:hover {
   border-left: 0;
 }
 .seg-b.on {
-  background: var(--ink);
-  color: var(--on-ink);
+  background: var(--accent);
+  color: var(--on-accent);
   font-weight: 500;
 }
 .f-with-range {
@@ -582,7 +610,7 @@ textarea:hover {
 }
 input[type='range'] {
   width: 100%;
-  accent-color: var(--ink);
+  accent-color: var(--accent);
   margin: 0;
 }
 .f-group {
@@ -607,7 +635,7 @@ input[type='range'] {
 .f-cmp {
   padding: 8px 10px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--r);
   font-size: 12px;
   line-height: 1.5;
   color: var(--ink-2);
@@ -688,7 +716,7 @@ input[type='range'] {
 .btn {
   padding: 5px 11px;
   border: 1px solid var(--line-2);
-  border-radius: 3px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   cursor: pointer;
   white-space: nowrap;
@@ -701,10 +729,20 @@ input[type='range'] {
   font-size: 12px;
 }
 .btn.primary {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--on-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
   font-weight: 500;
+}
+.btn.quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--ink-2);
+}
+.btn.quiet:hover {
+  border-color: transparent;
+  background: var(--inset);
+  color: var(--ink);
 }
 .btn:disabled {
   opacity: 0.55;
@@ -727,59 +765,103 @@ input[type='range'] {
 .mapcard {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--r);
   min-width: 0;
   overflow: hidden;
 }
 .map-tools {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: 4px 12px;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 10px;
+  padding: 6px 8px;
 }
 .tool-group {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 2px 6px;
+  align-items: center;
+}
+.tool-group.layers {
+  gap: 2px;
+}
+.tool-l {
+  padding: 0 6px 0 4px;
+  font-size: 12px;
+  color: var(--ink-3);
 }
 .tool-hint {
   flex: 1 1 100%;
+  padding: 2px 4px 0;
   font-size: 12px;
   color: var(--ink-2);
 }
+/* 표시 단추: 범례를 겸한다. 테두리 없이 기호와 이름만 두고, 끈 것은 흐리게 한다 */
 .chip {
   display: inline-flex;
   gap: 6px;
   align-items: center;
   height: 26px;
-  padding: 0 9px;
-  border: 1px solid var(--line-2);
-  border-radius: 3px;
-  background: var(--surface);
-  color: var(--ink-3);
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink);
   font-size: 12.5px;
   cursor: pointer;
   white-space: nowrap;
 }
-.chip.on {
-  color: var(--ink);
-  border-color: var(--ink-2);
-  background: var(--surface-2);
+.chip:hover {
+  background: var(--inset);
 }
-.chip:not(.on) .ln {
-  opacity: 0.35;
+.chip:not(.on):not(.sq) {
+  color: var(--ink-3);
 }
+.chip:not(.on):not(.sq) > i {
+  opacity: 0.3;
+  filter: grayscale(1);
+}
+.chip:not(.on):not(.sq) .chip-t {
+  text-decoration: line-through;
+  text-decoration-color: var(--line-2);
+}
+.chip-n {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+/* 도구 단추(부지 편집 · 확대 · 축소 · 맞춤) */
 .chip.sq {
-  color: var(--ink);
-  min-width: 26px;
+  min-width: 28px;
   justify-content: center;
+  border-color: var(--line-2);
+  background: var(--surface);
+}
+.chip.sq:hover {
+  border-color: var(--ink-3);
+  background: var(--surface);
 }
 .chip.sq.on {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--on-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.tool-zoom {
+  display: inline-flex;
+}
+.tool-zoom .chip.sq {
+  border-radius: 0;
+  margin-left: -1px;
+}
+.tool-zoom .chip.sq:first-child {
+  margin-left: 0;
+  border-radius: var(--r-sm) 0 0 var(--r-sm);
+}
+.tool-zoom .chip.sq:last-child {
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+}
+.tool-zoom .chip.sq:hover {
+  position: relative;
 }
 .ln {
   display: inline-block;
@@ -790,15 +872,15 @@ input[type='range'] {
 .ln.thick {
   height: 3.5px;
 }
+/* 고른 수배전반·피더의 정보: 배선도 아래 줄에서 범례 자리를 대신한다 */
 .inspect {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
-  gap: 6px 12px;
+  gap: 4px 12px;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface-2);
+  min-width: 0;
   font-size: 12.5px;
 }
 .inspect-t {
@@ -848,7 +930,7 @@ input[type='range'] {
   padding: 8px 10px;
   background: var(--surface);
   border: 1px solid var(--line-2);
-  border-radius: 4px;
+  border-radius: var(--r);
   box-shadow: var(--shadow);
   font-size: 12px;
   line-height: 1.5;
@@ -886,14 +968,22 @@ input[type='range'] {
   height: 2px;
   align-self: center;
 }
-.titleblock {
+.map-foot {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 20px;
+  gap: 4px 16px;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 10px;
+  min-height: 38px;
+  padding: 5px 8px 5px 12px;
   font-size: 12px;
+}
+.map-foot.sel {
+  background: var(--surface-2);
+}
+.map-foot.sel > .tb-legend,
+.map-foot.sel > .map-export {
+  display: none;
 }
 .tb-legend {
   display: flex;
@@ -929,6 +1019,20 @@ input[type='range'] {
   height: 5px;
   background: var(--ink-2);
 }
+/* 표시 단추의 기호: 구역 색(색 조각 셋) · 이름표(작은 글자 상자) */
+.mk.zn {
+  width: 14px;
+  height: 8px;
+  background: linear-gradient(90deg, var(--zone-1) 0 33%, var(--zone-2) 33% 66%, var(--zone-3) 66%);
+  outline: 1px solid var(--line-2);
+}
+.mk.nm {
+  width: 14px;
+  height: 9px;
+  border: 1px solid var(--ink-2);
+  border-radius: 2px;
+  background: linear-gradient(var(--ink-2), var(--ink-2)) center / 8px 1.5px no-repeat;
+}
 /* 필지로 나눈 배치의 범례: 둑·농로·배수로 띠와 빠진 필지 */
 .mk.band {
   width: 14px;
@@ -941,41 +1045,14 @@ input[type='range'] {
   outline: 1px dashed var(--map-parcel);
   background: repeating-linear-gradient(135deg, transparent 0 2px, var(--map-parcel) 2px 3px);
 }
-.tb-cells {
-  display: flex;
-  flex-wrap: wrap;
-  border: 1px solid var(--line-2);
-  border-right: 0;
-  border-bottom: 0;
-  min-width: 0;
-  max-width: 100%;
-}
-.tb-cell {
-  display: flex;
-  flex-direction: column;
-  padding: 3px 10px 4px;
-  border-right: 1px solid var(--line-2);
-  border-bottom: 1px solid var(--line-2);
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.tb-l {
-  font-size: 10.5px;
-  letter-spacing: 0.06em;
-  color: var(--ink-3);
-}
-.tb-v {
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-}
 
 /* ── 핵심 수치 ── */
 .kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--r);
   overflow: hidden;
 }
 .kpi {
@@ -1025,7 +1102,7 @@ input[type='range'] {
 .split i {
   display: block;
   min-width: 2px;
-  border-radius: 3px;
+  border-radius: var(--r-sm);
 }
 .kpi-keys {
   list-style: none;
@@ -1054,6 +1131,17 @@ input[type='range'] {
   width: 9px;
   height: 9px;
   border-radius: 2px;
+}
+
+@media (max-width: 1240px) {
+  .kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 620px) {
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* ── 경고 ── */
@@ -1116,7 +1204,7 @@ input[type='range'] {
 .tab.on {
   color: var(--ink);
   font-weight: 600;
-  border-bottom-color: var(--ink);
+  border-bottom-color: var(--accent);
 }
 .panel {
   display: flex;
@@ -1182,14 +1270,14 @@ input[type='range'] {
   padding: 22px 12px;
   color: var(--ink-3);
   border: 1px dashed var(--line-2);
-  border-radius: 4px;
+  border-radius: var(--r);
   text-align: center;
 }
 .tbl-wrap {
   overflow-x: auto;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--r);
 }
 .tbl {
   width: 100%;
@@ -1355,7 +1443,7 @@ input[type='range'] {
   padding: 10px 12px 6px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--r);
   min-width: 0;
 }
 .legend {
@@ -1545,14 +1633,14 @@ input[type='range'] {
   text-align: left;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--r);
   overflow: hidden;
   cursor: pointer;
   min-width: 0;
 }
 .minimap.on {
-  border-color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--ink);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .minimap:hover {
   border-color: var(--ink-2);
@@ -1701,7 +1789,7 @@ input[type='range'] {
   padding: 12px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--r);
 }
 .opt-form fieldset {
   margin: 0;
@@ -1732,7 +1820,7 @@ input[type='range'] {
   width: 15px;
   height: 15px;
   margin: 0;
-  accent-color: var(--ink);
+  accent-color: var(--accent);
 }
 .opt-form .hint {
   font-size: 11.5px;
@@ -1751,7 +1839,7 @@ input[type='range'] {
   gap: 0;
   background: var(--surface);
   border: 1px solid var(--ink);
-  border-radius: 4px;
+  border-radius: var(--r);
   overflow: hidden;
 }
 .opt-best > div {
@@ -1799,10 +1887,15 @@ input[type='range'] {
 .map-export {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 2px 4px;
   align-items: center;
-  padding: 0 10px 8px;
+  justify-content: flex-end;
+  margin-left: auto;
+  min-width: 0;
   font-size: 12px;
+}
+.map-export .status {
+  margin-right: 6px;
 }
 
 /* 단선 구성도 */
@@ -1810,7 +1903,7 @@ input[type='range'] {
   overflow-x: auto;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--r);
 }
 .sld {
   display: block;
@@ -1910,28 +2003,88 @@ input[type='range'] {
 
 /* ── 다른 프로그램(견적기) 안에 들어갔을 때 ── */
 .embed #app {
-  padding-block: 10px 32px;
+  padding-block: 8px 24px;
+  gap: 10px;
 }
 .embed .top {
   display: none; /* 머리말과 저장·불러오기는 바깥 프로그램이 맡는다 */
 }
+/* 배선도가 첫 화면을 채운다: 배선안 줄과 배선도 카드(표시 단추 줄 + 배선도 + 범례 줄)가 틀 높이에 꼭 맞게.
+   138px = 위 여백 8 + 배선안 줄 34 + 틈 10 + 표시 단추 줄 38 + 범례 줄 38 + 테두리 2 + 아래 틈 8 */
+.embed .map {
+  aspect-ratio: auto;
+  height: clamp(320px, calc(100dvh - 138px), 900px);
+  min-height: 0;
+  max-height: none;
+}
+@media (max-width: 900px) {
+  .embed .map {
+    aspect-ratio: 16 / 10;
+    height: auto;
+    min-height: 300px;
+    max-height: 70dvh;
+  }
+}
+/* 바깥 프로그램이 정하는 값·단가 안내: 입력 패널 머리에 한 줄, 맨 아래에 풀어서 */
+.host-hint {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  text-align: right;
+}
 .host-note {
   margin: 0;
-  padding: 7px 11px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm, 6px);
-  background: var(--surface-2, var(--surface));
-  color: var(--ink-2);
-  font-size: 12.5px;
-  line-height: 1.5;
+  padding: 9px 12px 11px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.55;
 }
-.f.locked .f-l,
-.f-with-range .f.locked .f-l {
+/* 잠긴 값(바깥 프로그램이 정하는 값)은 입력칸 없이 글자로만 보여 준다 */
+.locked .f-l {
   color: var(--ink-3);
 }
-.f.locked input:disabled,
-.f.locked select:disabled,
-.f.locked .seg-b:disabled {
-  cursor: not-allowed;
-  opacity: 0.62;
+.locked input:disabled,
+.locked select:disabled {
+  border-color: transparent;
+  background: none;
+  color: var(--ink-2);
+  -webkit-text-fill-color: var(--ink-2);
+  opacity: 1;
+  cursor: default;
+}
+.locked select:disabled {
+  appearance: none;
+  -webkit-appearance: none;
+  text-align: right;
+  text-align-last: right;
+  padding-right: 7px;
+}
+.locked input[type='range'] {
+  display: none;
+}
+.locked input[type='checkbox']:disabled {
+  opacity: 0.6;
+}
+.locked .seg {
+  border-color: transparent;
+  justify-content: flex-end;
+}
+.locked .seg-b:disabled {
+  display: none;
+}
+.locked .seg-b.on:disabled {
+  display: block;
+  flex: 0 1 auto;
+  padding-right: 7px;
+  background: none;
+  color: var(--ink-2);
+  font-weight: 400;
+  text-align: right;
+  cursor: default;
+}
+/* 이름 아래에 고르는 줄을 두는 항목은 잠기면 한 줄로(이름 왼쪽, 값 오른쪽) */
+.f-seg.locked {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
 }
