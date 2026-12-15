@@ -1,11 +1,13 @@
 // 입력 패널 정의. 각 항목의 path 는 시나리오 파라미터의 경로다.
 
-import { CABLE_FAMILIES, familiesFor, familyOf, mvName, parcelMode } from '../engine/index.js';
+import { CABLE_FAMILIES, drawingMode, familiesFor, familyOf, mvName, parcelMode } from '../engine/index.js';
 import { num } from './dom.js';
 
 const isCentral = (p) => p.inverter.type === 'central';
 // 단위 발전소로 나눈 단지이고 부지가 자동 직사각형일 때(필지로 나눠 배치할 수 있는 경우)
-const splitSite = (p) => p.station.plants > 0 && p.site.mode !== 'polygon';
+const splitSite = (p) => p.station.plants > 0 && p.site.mode !== 'polygon' && !drawingMode(p);
+// 도면에서 읽은 배치가 아닐 때만 보이는 항목(구조물의 자리와 크기를 여기서 정하는 값들)
+const generated = (p) => !drawingMode(p);
 const atStation = (p) => !isCentral(p) && p.inverter.placement === 'station';
 const kvOf = (p) => mvName(p.mv.voltageKv);
 const feederAmps = (p) => (p.mv.feederMaxMva * 1000) / (Math.sqrt(3) * p.mv.voltageKv);
@@ -64,16 +66,31 @@ export const SECTIONS = [
     title: '부지 · 어레이',
     summary: (p, r) => `${num(r.totals.dcKwp / 1000, 1)} MWp · ${num(r.totals.areaHa, 0)} ha`,
     fields: [
-      { type: 'custom', id: 'siteShape' },
-      { type: 'custom', id: 'siteHoles' },
-      { path: 'site.aspect', label: '부지 가로세로비', step: 0.1, show: (p) => p.site.mode !== 'polygon', hint: '동서 길이 ÷ 남북 길이' },
-      { path: 'site.capToTarget', label: '목표 용량까지만 배치', type: 'check', show: (p) => p.site.mode === 'polygon' },
-      { path: 'layout.dcMWp', label: 'DC 용량', unit: 'MWp', step: 5 },
-      { path: 'layout.rowPitch', label: '행 간격(피치)', unit: 'm', step: 0.1 },
-      { path: 'layout.tablesPerBand', label: '남북 도로 사이 구조물', unit: '개', step: 1, show: (p) => !parcelMode(p), hint: '남북 방향 관리도로 사이에 동서로 놓이는 구조물 수. 도로 간격을 정합니다.' },
-      { path: 'layout.rowsPerBlock', label: '동서 도로 사이 행', unit: '행', step: 1, show: (p) => !parcelMode(p) },
+      { type: 'custom', id: 'siteShape', show: generated },
+      { type: 'custom', id: 'siteHoles', show: generated },
       {
         type: 'readout',
+        show: (p) => drawingMode(p),
+        text: (p, r) => {
+          const d = r.site.drawing;
+          if (!d) return '';
+          const parts = [`도면 배치${d.name ? ` (${d.name})` : ''}: 구조물 ${num(d.tables)}개 · 모듈 ${num(d.modules)}장 · 줄 ${num(d.rows)}개`];
+          if (d.zones > 1) parts.push(`떨어진 구역 ${num(d.zones)}곳`);
+          parts.push(`줄 간격 ${num(d.pitch, 2)} m`);
+          const turned = Math.abs(d.rot) > 0.5 ? ` 행이 가로가 되게 도면을 ${num(Math.abs(d.rot), 0)}° 돌려 놓았습니다.` : '';
+          const skew = Math.abs(d.skew) > 0.5 ? ` 행과 통로는 직각에서 ${num(Math.abs(d.skew), 0)}° 어긋나 있습니다.` : '';
+          return `${parts.join(' · ')}.${turned}${skew} 구조물은 도면 자리 그대로이고, 길(통로·도로)과 둘레는 구조물 사이 빈 곳에서 잡은 것입니다.`;
+        },
+      },
+      { path: 'site.aspect', label: '부지 가로세로비', step: 0.1, show: (p) => p.site.mode !== 'polygon' && generated(p), hint: '동서 길이 ÷ 남북 길이' },
+      { path: 'site.capToTarget', label: '목표 용량까지만 배치', type: 'check', show: (p) => p.site.mode === 'polygon' },
+      { path: 'layout.dcMWp', label: 'DC 용량', unit: 'MWp', step: 5 },
+      { path: 'layout.rowPitch', label: '행 간격(피치)', unit: 'm', step: 0.1, show: generated },
+      { path: 'layout.tablesPerBand', label: '남북 도로 사이 구조물', unit: '개', step: 1, show: (p) => !parcelMode(p) && generated(p), hint: '남북 방향 관리도로 사이에 동서로 놓이는 구조물 수. 도로 간격을 정합니다.' },
+      { path: 'layout.rowsPerBlock', label: '동서 도로 사이 행', unit: '행', step: 1, show: (p) => !parcelMode(p) && generated(p) },
+      {
+        type: 'readout',
+        show: generated,
         text: (p, r) => {
           const base = `구조물 ${num(r.dims.tableLen, 1)} × ${num(r.dims.tableDepth, 1)} m · ${num(r.dims.tableKwp, 1)} kWp`;
           if (r.site.parcels) return `${base} · ${num(r.totals.mwpPerHa, 2)} MWp/ha (필지 면적 기준)`;
@@ -127,13 +144,13 @@ export const SECTIONS = [
       { path: 'module.isc', label: 'Isc', unit: 'A', step: 0.01, adv: true },
       { type: 'group', label: '구조물', adv: true },
       { path: 'table.modulesPerString', label: '스트링당 모듈', unit: '장', step: 1, adv: true },
-      { path: 'table.stringsPerTable', label: '구조물당 스트링', unit: '개', step: 1, adv: true },
-      { path: 'table.tiers', label: '모듈 단수', unit: '단', step: 1, adv: true },
-      { path: 'table.orientation', label: '모듈 방향', type: 'select', options: [{ v: 'portrait', label: '세로' }, { v: 'landscape', label: '가로' }], adv: true },
+      { path: 'table.stringsPerTable', label: '구조물당 스트링', unit: '개', step: 1, adv: true, show: generated },
+      { path: 'table.tiers', label: '모듈 단수', unit: '단', step: 1, adv: true, show: generated },
+      { path: 'table.orientation', label: '모듈 방향', type: 'select', options: [{ v: 'portrait', label: '세로' }, { v: 'landscape', label: '가로' }], adv: true, show: generated },
       { path: 'layout.tilt', label: '경사각', unit: '°', step: 1, adv: true },
-      { path: 'layout.tableGap', label: '구조물 사이 간격', unit: 'm', step: 0.1, adv: true },
-      { path: 'layout.roadWidth', label: '도로 폭', unit: 'm', step: 0.5, adv: true, show: (p) => !parcelMode(p) },
-      { path: 'layout.setback', label: '경계 이격', unit: 'm', step: 1, adv: true, show: (p) => !parcelMode(p), hint: '부지 경계에서 어레이까지. 외곽 도로와 울타리 여유를 포함합니다.' },
+      { path: 'layout.tableGap', label: '구조물 사이 간격', unit: 'm', step: 0.1, adv: true, show: generated },
+      { path: 'layout.roadWidth', label: '도로 폭', unit: 'm', step: 0.5, adv: true, show: (p) => !parcelMode(p) && generated(p) },
+      { path: 'layout.setback', label: (p) => (drawingMode(p) ? '경계 이격 (구조물 끝 → 둘레 선)' : '경계 이격'), unit: 'm', step: 1, adv: true, show: (p) => !parcelMode(p), hint: '부지 경계에서 어레이까지. 외곽 도로와 울타리 여유를 포함합니다. 도면에서 읽은 배치에서는 구조물 바깥 끝에서 이만큼 띄워 둘레 선을 긋습니다.' },
     ],
   },
   {
@@ -202,18 +219,33 @@ export const SECTIONS = [
         path: 'mv.substation.preset',
         label: '변전소(연계점) 위치',
         type: 'select',
-        options: [
-          { v: 'S', label: '남측 중앙' },
-          { v: 'N', label: '북측 중앙' },
-          { v: 'E', label: '동측 중앙' },
-          { v: 'W', label: '서측 중앙' },
-          { v: 'SW', label: '남서 모서리' },
-          { v: 'SE', label: '남동 모서리' },
-          { v: 'NW', label: '북서 모서리' },
-          { v: 'NE', label: '북동 모서리' },
-          { v: 'C', label: '어레이 중심' },
-          { v: 'custom', label: '직접 지정' },
-        ],
+        // 도면에서 읽은 배치는 행이 가로가 되게 돌려 놓았으므로 동서남북 대신 화면의 위아래·왼쪽 오른쪽으로 부른다
+        options: (p) =>
+          drawingMode(p)
+            ? [
+                { v: 'S', label: '아래쪽 가운데' },
+                { v: 'N', label: '위쪽 가운데' },
+                { v: 'E', label: '오른쪽 가운데' },
+                { v: 'W', label: '왼쪽 가운데' },
+                { v: 'SW', label: '왼쪽 아래 모서리' },
+                { v: 'SE', label: '오른쪽 아래 모서리' },
+                { v: 'NW', label: '왼쪽 위 모서리' },
+                { v: 'NE', label: '오른쪽 위 모서리' },
+                { v: 'C', label: '어레이 중심' },
+                { v: 'custom', label: '직접 지정' },
+              ]
+            : [
+                { v: 'S', label: '남측 중앙' },
+                { v: 'N', label: '북측 중앙' },
+                { v: 'E', label: '동측 중앙' },
+                { v: 'W', label: '서측 중앙' },
+                { v: 'SW', label: '남서 모서리' },
+                { v: 'SE', label: '남동 모서리' },
+                { v: 'NW', label: '북서 모서리' },
+                { v: 'NE', label: '북동 모서리' },
+                { v: 'C', label: '어레이 중심' },
+                { v: 'custom', label: '직접 지정' },
+              ],
         hint: '배선도에서 S/S 표시를 끌어 옮겨도 됩니다.',
       },
       { path: 'mv.faultKa', label: '단락전류 (0 = 검토 안 함)', unit: 'kA', step: 0.5, adv: true, hint: '내부망 모선의 단락전류를 넣으면 S ≥ I·√t / k (동 143, 알루미늄 94)로 구한 굵기보다 가는 케이블을 쓰지 않습니다.' },

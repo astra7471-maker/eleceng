@@ -1,7 +1,8 @@
 // 도로망 그래프를 만들고, 현장 기기(인버터·접속반)와 변전소를 그 위에 올린다.
 
-import { scanX, scanY } from './geometry.js';
+import { scanX, scanY, segmentsMeet } from './geometry.js';
 import { NODE_TOL, RoadNet } from './network.js';
+import { DEVICE_OFF } from './drawing.js';
 
 export const ROAD_KINDS = ['perim', 'v', 'h'];
 
@@ -10,9 +11,59 @@ export const ROAD_KINDS = ['perim', 'v', 'h'];
  * 도로는 부지 안쪽이면서 제외 구역 바깥인 구간에만 놓이고, 끝은 경계나 제외 구역 둘레에 이어진다.
  * layout.roadCutsV / roadCutsH 가 있으면(도로와 같은 차례의 [시작, 끝] 구간 목록) 그 구간에는 도로를 놓지 않는다.
  * 끊긴 끝은 그 자리를 가로지르는 도로에 이어진다.
+ * 도면에서 읽은 배치(layout.routes 가 있다)는 따로 다룬다 → addRoutes
  */
 export function buildNetwork(layout) {
   const net = new RoadNet();
+  if (layout.routes) addRoutes(net, layout.routes);
+  else addSite(net, layout);
+  return net;
+}
+
+/**
+ * 도면에서 읽은 배치의 길: 구역마다의 둘레 선(perim)과 통로(v) · 동서 도로와 이음 선(h)을 선분으로 넣고, 서로 만나는 자리를 모두 잇는다.
+ * 통로가 비스듬할 수 있어 격자로 다루지 않는다. 구역끼리 잇는 선(link)은 양 끝을 가장 가까운 둘레 선에 건다(지나가는 길로만 쓴다).
+ */
+function addRoutes(net, routes) {
+  const nodeAt = new Map();
+  const node = (x, y) => {
+    const key = `${Math.round(x * 1000)}:${Math.round(y * 1000)}`;
+    let id = nodeAt.get(key);
+    if (id === undefined) {
+      id = net.addNode(x, y);
+      nodeAt.set(key, id);
+    }
+    return id;
+  };
+  const segs = [];
+  const add = (a, b, kind) => {
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) <= NODE_TOL) return;
+    const li = net.addLine(a[0], a[1], b[0], b[1], kind, node(a[0], a[1]), node(b[0], b[1]));
+    segs.push({ li, ax: a[0], ay: a[1], bx: b[0], by: b[1], x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) });
+  };
+  for (const ring of routes.rings) ring.forEach((q, i) => add(q, ring[(i + 1) % ring.length], 'perim'));
+  for (const path of routes.paths) for (let i = 0; i + 1 < path.pts.length; i++) add(path.pts[i], path.pts[i + 1], path.kind);
+  segs.sort((p, q) => p.x0 - q.x0);
+  for (let i = 0; i < segs.length; i++) {
+    const S = segs[i];
+    for (let j = i + 1; j < segs.length && segs[j].x0 <= S.x1 + NODE_TOL; j++) {
+      const T = segs[j];
+      if (T.y0 > S.y1 + NODE_TOL || S.y0 > T.y1 + NODE_TOL) continue;
+      const hit = segmentsMeet(S.ax, S.ay, S.bx, S.by, T.ax, T.ay, T.bx, T.by, NODE_TOL);
+      if (!hit) continue;
+      const id = net.attach(S.li, hit.t * net.lines[S.li].len);
+      net.attach(T.li, hit.u * net.lines[T.li].len, id);
+    }
+  }
+  for (const [x1, y1, x2, y2] of routes.links || []) {
+    const a = net.nearest(x1, y1, ['perim']);
+    const b = net.nearest(x2, y2, ['perim']);
+    net.addLine(a.x, a.y, b.x, b.y, 'link', net.attach(a.li, a.t), net.attach(b.li, b.t));
+  }
+}
+
+/** 부지 하나(둘레 + 제외 구역 + 도로)를 그래프에 더한다 */
+function addSite(net, layout) {
   const rings = [layout.poly, ...(layout.holes || [])];
   const ringLines = rings.map((poly) => {
     const n = poly.length;
@@ -113,7 +164,6 @@ export function buildNetwork(layout) {
       }
     }
   });
-  return net;
 }
 
 /** 변전소(연계점) 목표 좌표 */
@@ -205,10 +255,13 @@ export function placeDevices(p, layout, grouping, net, unit = null) {
     // (짝수 번째 필지는 동쪽 둑, 홀수 번째는 서쪽 둑). 그래야 기기와 수배전반이 한 줄에 모여 저압 케이블과 트렌치가 짧다.
     const side = g.cell !== undefined ? (T.band % 2 === 0 ? access.east : access.west) : Math.abs(g.cx - access.west.x) <= Math.abs(g.cx - access.east.x) ? access.west : access.east;
     const xCenter = Math.abs(g.cx - T.x0) <= Math.abs(g.cx - T.x1) ? T.x0 : T.x1;
+    // 도면에서 읽은 배치: 도로(넓은 틈의 가운데 선이나 둘레 선)가 줄 끝에서 멀면 기기를 도로 위가 아니라 줄 끝 곁에 둔다.
+    // 도로까지는 행을 따라 집전 케이블로 나간다(스트링을 도로까지 끌고 가지 않는다).
+    const xRoad = layout.drawing ? nearRowEnd(layout, tables, T, side.x) : side.x;
     let x;
     if (mode === 'center') x = xCenter;
-    else if (mode === 'auto' && unit) x = bestPosition(g, tables, T.y, xCenter, side.x, step, unit);
-    else x = side.x;
+    else if (mode === 'auto' && unit) x = bestPosition(g, tables, T.y, xCenter, xRoad, step, unit);
+    else x = xRoad;
 
     let node;
     let rx; // 케이블이 나가는 도로의 x (군집 초기 분할에 쓴다)
@@ -218,6 +271,16 @@ export function placeDevices(p, layout, grouping, net, unit = null) {
       rx = side.x;
       li = side.li;
       node = net.attach(side.li, side.t);
+    } else if (layout.drawing && mode !== 'center' && Math.abs(x - xRoad) < 1e-6) {
+      // 도면 배치의 도로변 자리(줄 끝 곁): 가까운 도로까지 짧은 선만 잇는다. 줄을 가로질러 반대편 통로로 나가지는 않는다
+      rx = side.x;
+      const stubKey = `${Math.round(T.y * 1000)}|${Math.round(side.x * 1000)}|s`;
+      let stub = rowLines.get(stubKey);
+      if (!stub) {
+        stub = { li: net.addLine(side.x, T.y, x, T.y, 'row', net.attach(side.li, side.t)), x0: side.x };
+        rowLines.set(stubKey, stub);
+      }
+      node = net.attach(stub.li, Math.abs(x - stub.x0));
     } else {
       rx = mode === 'center' ? (Math.abs(x - access.west.x) <= Math.abs(x - access.east.x) ? access.west.x : access.east.x) : side.x;
       const key = `${Math.round(T.y * 1000)}|${Math.round(access.west.x * 1000)}`;
@@ -233,6 +296,19 @@ export function placeDevices(p, layout, grouping, net, unit = null) {
     devices.push({ id: g.id, x, y: T.y, rx, li, node, strings: g.strings, tables: g.tables, cell: g.cell });
   }
   return { devices, crossAt };
+}
+
+/** 구조물 T 의 줄에서 도로(xRoad) 쪽으로 이어진 마지막 구조물의 끝에서 DEVICE_OFF 만큼 나간 자리. 도로가 그보다 가까우면 도로 자리 */
+function nearRowEnd(layout, tables, T, xRoad) {
+  const east = xRoad >= (T.x0 + T.x1) / 2;
+  let end = east ? T.x1 : T.x0;
+  for (const t of layout.rowIds[T.row]) {
+    const Q = tables[t];
+    if (east) {
+      if (Q.x0 >= T.x0 && Q.x1 <= xRoad + 1e-6 && Q.x1 > end) end = Q.x1;
+    } else if (Q.x1 <= T.x1 && Q.x0 >= xRoad - 1e-6 && Q.x0 < end) end = Q.x0;
+  }
+  return east ? Math.min(xRoad, end + DEVICE_OFF) : Math.max(xRoad, end - DEVICE_OFF);
 }
 
 /**

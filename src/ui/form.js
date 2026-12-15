@@ -4,6 +4,8 @@ import { getPath } from '../engine/index.js';
 import { h } from './dom.js';
 
 const idOf = (path) => `f-${path.replace(/[.|]/g, '-')}`;
+// 숫자 칸에 보여 줄 글자: 계산에서 나온 긴 소수는 넷째 자리까지만
+const shown = (v) => String(typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : v);
 
 /**
  * @param root 패널을 넣을 요소
@@ -44,8 +46,17 @@ export function buildForm(root, sections, ctx) {
   function makeField(f) {
     if (f.type === 'custom') {
       const c = ctx.custom[f.id](ctx);
-      syncers.push(c.sync);
-      return c.el;
+      if (!f.show) {
+        syncers.push(c.sync);
+        return c.el;
+      }
+      // 보일 조건이 있는 특수 항목: 항목이 스스로 숨기도 하므로(hidden) 겉에 한 겹을 씌워 그 겹을 숨긴다
+      const box = h('div', { class: 'f-custom' }, c.el);
+      syncers.push(() => {
+        box.hidden = !f.show(ctx.params());
+        c.sync();
+      });
+      return box;
     }
     if (f.type === 'group') {
       const el = h('div', { class: 'f-group', text: typeof f.label === 'function' ? '' : f.label });
@@ -137,7 +148,7 @@ export function buildForm(root, sections, ctx) {
       input.addEventListener('input', commit);
       input.addEventListener('blur', () => {
         // 범위를 벗어나 잘린 값이 있으면 실제 적용된 값으로 되돌려 보여 준다
-        input.value = String(getPath(ctx.result() ? ctx.result().params : ctx.params(), f.path));
+        input.value = shown(getPath(ctx.result() ? ctx.result().params : ctx.params(), f.path));
       });
       const control = h('span', { class: 'f-c' }, input, f.unit ? h('span', { class: 'f-u', text: f.unit }) : null);
       wrap = h('label', { class: 'f', for: id }, labelEl, control);
@@ -152,7 +163,7 @@ export function buildForm(root, sections, ctx) {
       }
       sync = () => {
         const v = getPath(ctx.params(), f.path);
-        if (document.activeElement !== input) input.value = String(v);
+        if (document.activeElement !== input) input.value = shown(v);
         if (range && document.activeElement !== range) range.value = String(v);
       };
     }

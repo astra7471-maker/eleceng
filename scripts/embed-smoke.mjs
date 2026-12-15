@@ -366,6 +366,112 @@ try {
   const alone = await c.frame.evaluate(() => ({ n: window.__pv.state.scenarios.length, locked: document.getElementById('f-layout-dcMWp').disabled, note: document.getElementById('host-note').textContent, theme: document.documentElement.dataset.theme || '' }));
   check(alone.n === 3 && !alone.locked && /추정식/.test(alone.note) && alone.theme === '', '답이 없으면 기본 배선안으로 시작하고 입력을 잠그지 않음(바탕은 운영체제 설정)');
   await c.ctx.close();
+  // ── 4. 도면에서 읽은 배치: 바깥 프로그램이 구조물 목록을 주면 그 자리 그대로 계산한다 ──
+  // 시험용 배치: 구획 3개가 통로(2.2 m)를 두고 늘어서고 줄 끝이 줄마다 밀려 있다. 멀리 떨어진 작은 구역이 하나 더 있다
+  const planOf = (key, rows) => {
+    const t = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < 3; c++) for (let k = 0; k < 2; k++) t.push(c * (80.4 + 2.2) + k * 40.4 + 0.3 * r * 8, r * 8, 40, 4.4, 72, 2);
+    for (let r = 0; r < 6; r++) t.push(420, 30 + r * 8, 40, 4.4, 72, 2);
+    // bg: 바탕에 깔 도면의 선(0.1 m 단위 차분) · tf: 원래 도면(90° 돌아간 mm 도면) 좌표로 되돌리는 값
+    const bg = [[-200, -200, 5200, 0, 0, 2200, -5200, 0, 0, -2200], [2600, 400, 1400, 0, 0, 500]];
+    return { v: 1, key, name: '시험 도면', rot: 90, mod: [1.1, 2.2], t, bg, tf: [3e6, 5e6, Math.PI / 2, 1000] };
+  };
+  const planA = planOf('dtestA001', 20);
+  const planB = planOf('dtestB002', 14);
+  const modsA = planA.t.filter((_, i) => i % 6 === 4).reduce((x, y) => x + y, 0);
+  const DRAWN = { ...DESIGN, dcMWp: (modsA * 640) / 1e6, modulesPerString: 24, drawing: planA.key };
+  const d = await openHost();
+  await d.page.evaluate(([design, drawing]) => window.send('init', { state: null, design, prices: null, drawing }), [DRAWN, planA]);
+  await d.frame.waitForSelector('.kpi', { timeout: 20000 });
+  await d.page.waitForFunction(() => window.count('result') > 0 && window.count('state') > 0, null, { timeout: 20000 });
+  const dx = (await d.page.evaluate(() => window.last('result'))).export;
+  check(dx.site.mode === 'drawing' && dx.site.drawing && dx.site.drawing.key === planA.key && dx.site.drawing.tables === planA.t.length / 6 && dx.site.drawing.modules === modsA, `도면 배치로 계산됨 (구조물 ${dx.site.drawing ? dx.site.drawing.tables : '-'}개 · 모듈 ${dx.site.drawing ? dx.site.drawing.modules : '-'}장)`);
+  check(Math.abs(dx.capacity.dcKwp - (modsA * 640) / 1000) < 1 && dx.site.drawing.zones === 2 && dx.site.drawing.spare === 0, `용량이 도면의 모듈 수에서 나옴 (${Math.round(dx.capacity.dcKwp)} kWp · 구역 ${dx.site.drawing.zones}곳)`);
+  check(dx.site.roadGridM === 0 && dx.site.aisleM > 0 && dx.site.rowPitch === 8 && dx.site.areaM2 > dx.site.arrayM2 && dx.site.arrayM2 > 0, `길·줄 간격·면적이 도면에서 나옴 (폭 2.2 m 통로 ${Math.round(dx.site.aisleM)} m · 줄 간격 ${dx.site.rowPitch} m)`);
+  const dui = await d.frame.evaluate(() => {
+    const shown = (id) => {
+      const e = document.getElementById(id);
+      return !!e && !e.closest('[hidden]');
+    };
+    return {
+      modes: window.__pv.state.scenarios.map((s) => s.params.site.mode),
+      keys: window.__pv.state.scenarios.map((s) => s.params.site.drawing),
+      readout: [...document.querySelectorAll('#sec-site .f-readout')].filter((e) => !e.closest('[hidden]')).map((e) => e.textContent).join(' | '),
+      pitch: shown('f-layout-rowPitch'),
+      band: shown('f-layout-tablesPerBand'),
+      shape: shown('f-site-shape'),
+      setback: !!document.getElementById('f-layout-setback'),
+      edit: !!document.getElementById('site-edit'),
+      note: document.getElementById('host-note').textContent,
+      errors: document.querySelectorAll('.warnings .w-error, .warnings .error').length,
+    };
+  });
+  check(dui.modes.every((m) => m === 'drawing') && dui.keys.every((k) => k === planA.key), '모든 배선안이 도면 배치를 씀');
+  check(/도면 배치 \(시험 도면\)/.test(dui.readout) && /90° 돌려/.test(dui.readout) && /17° 어긋나/.test(dui.readout), `입력 패널에 도면 요약이 보임 (${dui.readout.slice(0, 60)}…)`);
+  check(!dui.pitch && !dui.band && !dui.shape && dui.setback && !dui.edit, '도면에서 정해지는 입력(행 간격·도로 사이 구조물·부지 모양·부지 편집)은 숨김');
+  check(/도면을 따릅니다/.test(dui.note), '안내 줄에 도면 배치 표시');
+  // 도면에 그려진 선을 바탕에 깔고, 표시 단추로 끌 수 있다. DXF 는 원래 도면의 좌표로 나간다
+  const planChip = () => d.frame.evaluate(() => {
+    const b = [...document.querySelectorAll('.tool-group.layers button')].find((e) => /도면 선/.test(e.textContent));
+    const c = document.querySelector('.map canvas');
+    const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let sum = 0;
+    for (let i = 0; i < px.length; i += 4) sum += px[i] + px[i + 1] + px[i + 2];
+    return { on: b ? b.getAttribute('aria-pressed') : null, sum };
+  });
+  const pl0 = await planChip();
+  await d.frame.evaluate(() => [...document.querySelectorAll('.tool-group.layers button')].find((e) => /도면 선/.test(e.textContent)).click());
+  await d.page.waitForTimeout(200);
+  const pl1 = await planChip();
+  await d.frame.evaluate(() => [...document.querySelectorAll('.tool-group.layers button')].find((e) => /도면 선/.test(e.textContent)).click());
+  await d.page.waitForTimeout(200);
+  const pl2 = await planChip();
+  check(pl0.on === 'true' && pl1.on === 'false' && pl1.sum !== pl0.sum && pl2.on === 'true' && pl2.sum === pl0.sum, '도면에 그려진 선이 바탕에 깔리고, ‘도면 선’ 단추로 끄고 켤 수 있음');
+  const dxfD = await d.frame.evaluate(() => window.__pvDxf(true));
+  const xs = [...dxfD.matchAll(/\r\n10\r\n(-?[\d.]+)\r\n20\r\n(-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  check(/PV_MV/.test(dxfD) && xs.length > 100 && xs.every(([x, y]) => x < 3.1e6 && x > 2.7e6 && y > 4.9e6 && y < 5.6e6), `DXF 가 원래 도면의 좌표로 나감 (점 ${xs.length}개)`);
+  await d.frame.evaluate(() => document.getElementById('sec-site').removeAttribute('open'));
+  await d.page.waitForTimeout(300);
+  await d.page.screenshot({ path: join(root, 'dist', 'shots', '10-embed-drawing.png') });
+
+  // 이름표만 바뀐 설계 조건: 아직 받지 못한 도면이면 달라고 하고, 받으면 그 배치로 바뀐다
+  const nNeed = await d.page.evaluate(() => window.count('need'));
+  await d.page.evaluate((design) => window.send('design', { design }), { ...DRAWN, drawing: planB.key });
+  await d.page.waitForFunction((n) => window.count('need') > n, nNeed, { timeout: 20000 });
+  const needD = await d.page.evaluate(() => window.last('need'));
+  check(needD.what === 'drawing' && needD.key === planB.key, '받지 못한 도면은 바깥 프로그램에 달라고 함');
+  const nRes5 = await d.page.evaluate(() => window.count('result'));
+  await d.page.evaluate(([design, drawing]) => window.send('design', { design, drawing }), [{ ...DRAWN, drawing: planB.key }, planB]);
+  await d.page.waitForFunction((n) => window.count('result') > n, nRes5, { timeout: 20000 });
+  await d.page.waitForFunction((key) => { const m = window.last('result'); return m && m.export.site.drawing && m.export.site.drawing.key === key; }, planB.key, { timeout: 20000 });
+  const dxB = (await d.page.evaluate(() => window.last('result'))).export;
+  check(dxB.site.drawing.tables === planB.t.length / 6, `도면이 바뀌면 그 배치로 다시 계산됨 (구조물 ${dxB.site.drawing.tables}개)`);
+  // 지금 보고 있지 않은 안도 도면 배치로 답한다
+  const otherId = await d.frame.evaluate(() => window.__pv.state.scenarios[2].id);
+  const nEvD = await d.page.evaluate(() => window.count('evaluated'));
+  await d.page.evaluate((id) => window.send('eval', { id, ref: 'dwg' }), otherId);
+  await d.page.waitForFunction((n) => window.count('evaluated') > n, nEvD, { timeout: 20000 });
+  const evD = await d.page.evaluate(() => window.last('evaluated'));
+  check(evD.ref === 'dwg' && evD.export && evD.export.site.mode === 'drawing' && evD.export.site.drawing.key === planB.key, '다른 배선안의 물량도 도면 배치로 계산해 줌');
+  await d.page.waitForTimeout(700);
+  const keepD = await d.page.evaluate(() => window.last('state').state);
+
+  // 도면을 빼면 예전처럼 자동 배치로 돌아가고 입력이 다시 나온다
+  const nRes6 = await d.page.evaluate(() => window.count('result'));
+  await d.page.evaluate((design) => window.send('design', { design }), { ...DRAWN, drawing: '' });
+  await d.page.waitForFunction((n) => { const m = window.last('result'); return window.count('result') > n && m.export.site.mode !== 'drawing'; }, nRes6, { timeout: 20000 });
+  const offD = await d.frame.evaluate(() => ({ modes: window.__pv.state.scenarios.map((s) => s.params.site.mode), pitch: !document.getElementById('f-layout-rowPitch').closest('[hidden]'), edit: !!document.getElementById('site-edit') }));
+  check(offD.modes.every((m) => m === 'auto') && offD.pitch && offD.edit, '도면을 빼면 자동 배치로 돌아가고 입력이 다시 보임');
+  await d.ctx.close();
+
+  // 다시 여는 경우: 저장해 둔 상태와 도면을 함께 주면 도면 배치 그대로 열린다
+  const e2 = await openHost();
+  await e2.page.evaluate(([state, design, drawing]) => window.send('init', { state, design, prices: null, drawing }), [keepD, { ...DRAWN, drawing: planB.key }, planB]);
+  await e2.frame.waitForSelector('.kpi', { timeout: 20000 });
+  await e2.page.waitForFunction(() => window.count('result') > 0, null, { timeout: 20000 });
+  const againD = (await e2.page.evaluate(() => window.last('result'))).export;
+  check(againD.site.mode === 'drawing' && againD.site.drawing.key === planB.key && (await e2.page.evaluate(() => window.count('need'))) === 0, '저장 상태와 도면을 함께 주면 도면 배치 그대로 열림');
+  await e2.ctx.close();
 } finally {
   await browser.close();
   rmSync(dir, { recursive: true, force: true });

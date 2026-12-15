@@ -2,7 +2,7 @@
 // 배치 → 스트링 묶음 → 현장 기기 → 수배전반 → 케이블 경로 → 트렌치 점유 → 굵기 → 물량·손실·비용
 
 import { buildLayout } from './layout.js';
-import { buildGroups } from './grouping.js';
+import { buildGroups, stringsPerDevice } from './grouping.js';
 import { buildAnchors, placeStations } from './stations.js';
 import { rowAccess, snapToRoad, substationTarget } from './devices.js';
 import { designFeeders } from './mv.js';
@@ -137,6 +137,7 @@ export function evaluate(input, cache = null) {
     p.site.aspect,
     p.site.mode === 'polygon' ? p.site.polygon : null,
     p.site.mode === 'polygon' ? p.site.holes : null,
+    p.site.mode === 'drawing' ? p.site.drawing : null,
     p.site.capToTarget,
     p.layout,
     p.station.plants,
@@ -148,6 +149,7 @@ export function evaluate(input, cache = null) {
   const layout = memo(cache, 'layout', kL, 6, () => buildLayout(p));
   const dims = layout.dims;
   const tables = layout.tables;
+  const drawn = layout.drawing || null; // 도면에서 읽은 배치면 그 요약
 
   const stat = {};
   for (const c of CATEGORY_ORDER) stat[c] = emptyStat();
@@ -156,7 +158,11 @@ export function evaluate(input, cache = null) {
     warnings.push({ level: 'error', text: '부지에 구조물이 하나도 들어가지 않습니다. 부지를 키우거나 이격 거리·행 간격을 줄이세요.' });
     return finish({ devices: [], stations: [], feeders: [], mvSegs: [], boq: [], trench: emptyTrench() });
   }
-  if (dims.tableDepth > p.layout.rowPitch) {
+  if (drawn && !(layout.strings > 0)) {
+    warnings.push({ level: 'error', text: `도면의 구조물에 스트링(${p.table.modulesPerString}장)을 하나도 채우지 못합니다. 스트링당 모듈 수를 확인하세요.` });
+    return finish({ devices: [], stations: [], feeders: [], mvSegs: [], boq: [], trench: emptyTrench() });
+  }
+  if (!drawn && dims.tableDepth > p.layout.rowPitch) {
     warnings.push({ level: 'warn', text: `행 간격 ${p.layout.rowPitch} m 가 구조물 투영 폭 ${dims.tableDepth.toFixed(1)} m 보다 좁아 행이 겹칩니다.` });
   }
 
@@ -217,12 +223,21 @@ export function evaluate(input, cache = null) {
   const st = memo(cache, 'stations', kS, 96, () => placeStations(p, anchors, kneeKey * 10));
 
   // 도로 길이: 남북·동서 도로(부지 안쪽 구간)의 합과 부지 둘레(외곽 도로·울타리가 놓이는 선)
-  const roads = { grid: 0, perim: 0 };
-  for (const L of anchors.net.lines) if (L.kind === 'v' || L.kind === 'h') roads.grid += L.len;
-  for (let i = 0; i < layout.poly.length; i++) {
-    const a = layout.poly[i];
-    const b = layout.poly[(i + 1) % layout.poly.length];
-    roads.perim += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const roads = { grid: 0, perim: 0, aisle: 0 };
+  if (layout.roadLen != null) {
+    // 도면 배치: 빈 폭이 넓은 길만 도로로 세고, 구조물 사이의 좁은 통로는 따로 센다
+    roads.grid = layout.roadLen;
+    roads.aisle = layout.aisleLen;
+  } else {
+    for (const L of anchors.net.lines) if (L.kind === 'v' || L.kind === 'h') roads.grid += L.len;
+  }
+  if (layout.perim != null) roads.perim = layout.perim; // 도면 배치: 구역마다의 둘레를 더한 값
+  else {
+    for (let i = 0; i < layout.poly.length; i++) {
+      const a = layout.poly[i];
+      const b = layout.poly[(i + 1) % layout.poly.length];
+      roads.perim += Math.hypot(b[0] - a[0], b[1] - a[1]);
+    }
   }
 
   // 이후 단계는 그래프에 노드를 더 걸기 때문에 복사본에서 작업한다.
@@ -681,6 +696,26 @@ export function evaluate(input, cache = null) {
   if (layout.parcels && layout.parcels.length < layout.parcel.N) {
     warnings.push({ level: 'warn', text: `필지 ${layout.parcel.N}개 가운데 ${layout.parcels.length}개만 놓았습니다. 빠진 필지를 줄이세요.` });
   }
+  if (drawn) {
+    // 도면대로 놓았으므로 용량은 도면의 모듈 수에서 나온다. 설계 용량이나 스트링당 모듈 수와 어긋나면 알린다
+    const mwp = (drawn.modules * p.module.watt) / 1e6;
+    if (Math.abs(mwp - p.layout.dcMWp) > 0.01 * p.layout.dcMWp) {
+      warnings.push({ level: 'warn', text: `도면에 그려진 모듈은 ${drawn.modules.toLocaleString()}장(${mwp.toFixed(2)} MWp)으로 설계 용량 ${p.layout.dcMWp.toFixed(2)} MWp 와 다릅니다. 계산은 도면대로 했습니다.` });
+    }
+    if (drawn.spare > 0.01 * drawn.modules) {
+      const each = drawn.zones > 1 ? `떨어진 구역 ${drawn.zones}곳의 끝마다 모듈이 남아 모두` : '모듈';
+      warnings.push({ level: 'warn', text: `스트링당 ${p.table.modulesPerString}장으로 끊으면 ${each} ${drawn.spare.toLocaleString()}장(도면의 ${((drawn.spare / drawn.modules) * 100).toFixed(1)}%)이 빠집니다. 스트링당 모듈 수가 도면과 맞는지 확인하세요.` });
+    }
+    // 인버터 대수가 정해져 있으면 떨어진 구역마다 고르게 나뉘지 않아 한 대에 몰릴 수 있다
+    if (p.inverter.type !== 'central' && p.inverter.count > 0 && drawn.zones > 1) {
+      const fair = stringsPerDevice(p, dims);
+      const most = devices.reduce((m, d) => Math.max(m, d.strings), 0);
+      if (most > 1.25 * fair) {
+        const need = layout.zones.reduce((m, z) => m + Math.ceil(z.strings / fair), 0);
+        warnings.push({ level: 'warn', text: `떨어진 구역 ${drawn.zones}곳에 인버터 ${devices.length}대를 나누니 한 대에 최대 ${Math.round(most * dims.stringKwp).toLocaleString()} kWp(정격의 ${((most * dims.stringKwp) / p.inverter.ratedKw).toFixed(2)}배)가 걸립니다. 구역마다 정격에 맞추려면 ${need}대가 필요합니다. 인버터 대수를 확인하세요.` });
+      }
+    }
+  }
   if (p.site.mode === 'polygon' && layout.fitTables < layout.targetTables) {
     const fit = (layout.fitTables * dims.tableKwp) / 1000;
     warnings.push({ level: 'warn', text: `부지에 ${fit.toFixed(1)} MWp 만 들어갑니다(목표 ${p.layout.dcMWp} MWp). 부지를 키우거나 행 간격을 줄이세요.` });
@@ -833,7 +868,13 @@ export function evaluate(input, cache = null) {
         area: layout.area,
         roadsV: layout.roadsV,
         roadsH: layout.roadsH,
+        // 도면에서 읽은 배치: 둘째 구역부터의 둘레 선 · 도로 선분 · 구역끼리 잇는 선 · 도면 요약. 아니면 비어 있다
+        more: layout.more || [],
+        roadSegs: layout.roadSegs || null,
+        links: layout.links || [],
+        drawing: drawn,
         roadGrid: o.roads ? o.roads.grid : 0,
+        aisle: o.roads ? o.roads.aisle || 0 : 0,
         perim: o.roads ? o.roads.perim : 0,
         // 필지로 나눈 배치: 필지 사각형(어느 수배전반의 것인지 포함) · 빠진 필지 · 격자의 남는 자리 · 필지 크기 ·
         // 필지 사이 틈(둑·농로·배수로)의 위치와 폭 · 종류별 길이 합 · 울타리 길이. 아니면 parcels 가 null

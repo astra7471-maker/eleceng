@@ -5,6 +5,7 @@
 
 import { CABLE_CATEGORIES, CABLE_FAMILIES, familyOf, mvName } from './cables.js';
 import { clone } from './defaults.js';
+import { hasDrawing } from './drawing.js';
 import { tableDims } from './layout.js';
 
 /** 견적기가 정하는 값이라, 내장 화면에서는 고치지 못하게 잠그는 설계 변수 */
@@ -29,6 +30,9 @@ export const HOST_TILT_PATHS = ['layout.tilt'];
 
 /** 견적기가 단지를 단위 발전소로 나눴을 때 그 값에서 정해지는 변수(수배전반 수 = 발전소 수, 수배전반마다 같은 기기 수) */
 export const HOST_PLANT_PATHS = ['station.count', 'station.balanceTol'];
+
+/** 견적기가 도면에서 읽은 배치를 줄 때 쓰이지 않게 되는 변수(구조물의 자리와 크기가 도면에서 정해진다) */
+export const HOST_DRAWING_PATHS = ['site.aspect', 'site.capToTarget', 'layout.rowPitch', 'layout.tablesPerBand', 'layout.rowsPerBlock', 'layout.tableGap', 'table.stringsPerTable', 'table.tiers', 'table.orientation'];
 
 /** 견적기가 케이블 여장률을 줄 때 그 값을 따르는 변수 */
 export const HOST_SLACK_PATHS = ['cables.slack'];
@@ -124,13 +128,32 @@ export function pitchForGcr(p, gcr) {
  *   plants: 단위 발전소 수(1 이상이면 수배전반 수가 그 수로 정해지고 수배전반마다 기기 수가 같아진다. 0 이면 한 발전소)
  *   slack: 케이블 여장률(경로 길이에 곱하는 값. 주면 모든 케이블 구분에 그 값을 쓴다)
  *   moduleVmp·moduleImp·moduleIsc·inverterMaxKva·inverterAcV: 고른 모듈·인버터의 전기 사양(주면 어림값 대신 그 값을 쓴다 → hostElec)
+ *   drawing: 도면에서 읽은 배치의 이름표(주면 구조물을 그 도면 자리 그대로 놓는다. '' 이면 도면 없이)
  * @param opts {{ seedStations?: boolean }} 수배전반 수를 견적기의 스테이션 용량에서 새로 잡을지(처음 만들 때만)
  * @returns 계산 결과에 영향을 주는 값이 바뀌었는지
  */
 export function applyHostDesign(p, hd, opts = {}) {
   if (!hd || typeof hd !== 'object') return false;
-  const snap = () => JSON.stringify([p.layout.dcMWp, p.layout.rowPitch, p.layout.tilt, p.module, p.table, p.inverter, p.station.plants, p.station.plants > 0 ? p.station.count : 0]);
+  const snap = () => JSON.stringify([p.layout.dcMWp, p.layout.rowPitch, p.layout.tilt, p.module, p.table, p.inverter, p.station.plants, p.station.plants > 0 ? p.station.count : 0, p.site.mode === 'drawing' ? p.site.drawing : '']);
   const before = snap();
+
+  // 도면에서 읽은 배치: 이름표를 주면 그 배치로, 빈 값을 주면 도면 없이 계산한다(배치 자료는 registerDrawing 으로 먼저 넣어 둔다)
+  const drawingOf = () => (p.site.mode === 'drawing' ? p.site.drawing : '');
+  const drawWas = drawingOf();
+  const dcWas = p.layout.dcMWp;
+  if (hd.drawing !== undefined) {
+    if (typeof hd.drawing === 'string' && hasDrawing(hd.drawing)) {
+      if (p.site.mode !== 'drawing') p.site.back = p.site.mode === 'polygon' ? 'polygon' : '';
+      p.site.mode = 'drawing';
+      p.site.drawing = hd.drawing;
+    } else if (p.site.mode === 'drawing') {
+      // 도면을 쓰기 전에 직접 그린 부지가 있었으면 그 부지로, 아니면 자동 직사각형으로 돌아간다
+      const own = p.site.back === 'polygon' && Array.isArray(p.site.polygon) && p.site.polygon.length >= 3;
+      p.site.mode = own ? 'polygon' : 'auto';
+      p.site.drawing = '';
+      p.site.back = '';
+    }
+  }
 
   const dc = pos(hd.dcMWp);
   if (dc) p.layout.dcMWp = dc;
@@ -205,6 +228,10 @@ export function applyHostDesign(p, hd, opts = {}) {
       reseed = true;
     }
   }
+
+  // 도면을 넣거나 빼면서 용량도 함께 달라졌으면(다른 크기의 단지가 된 것) 수배전반 수를 새 용량에 맞춰 다시 잡는다.
+  // 용량이 그대로면 골라 둔 수를 지킨다
+  if (drawingOf() !== drawWas && dcWas > 0 && Math.abs(p.layout.dcMWp / dcWas - 1) > 0.1 && !(p.station.plants > 0)) reseed = true;
 
   const changed = before !== snap();
   if (changed) p.station.overrides = {};
@@ -299,6 +326,7 @@ export function hostExport(r) {
   const d = r.dims;
   const sl = r.site.parcels ? r.site.stripLen : null; // 필지 사이 틈의 종류별 길이
   const sp = r.site.parcels ? r.site.parcel : null;
+  const dw = r.site.drawing || null; // 도면에서 읽은 배치의 요약
   return {
     v: 1,
     name: p.name,
@@ -312,12 +340,14 @@ export function hostExport(r) {
     site: {
       mode: p.site.mode,
       areaM2: r.site.area,
-      arrayM2: d ? (t.nStrings / p.table.stringsPerTable) * d.tableLen * p.layout.rowPitch : 0,
-      rowPitch: p.layout.rowPitch,
+      // 도면 배치에서는 구조물마다 (길이 × 줄 간격)을 더한 값이고, 줄 간격은 도면에서 잰 가운데값이다
+      arrayM2: dw ? dw.arrayM2 : d ? (t.nStrings / p.table.stringsPerTable) * d.tableLen * p.layout.rowPitch : 0,
+      rowPitch: dw ? dw.pitch : p.layout.rowPitch,
       gcr: d ? d.gcr : 0,
       // 도로: 남북·동서 도로(부지 안쪽 구간)의 길이 합과 부지 둘레(외곽 도로·울타리). 도로 폭은 layout.roadWidth
       // 필지로 나눈 배치에서는 필지 사이 농로만 도로로 세고, 둑과 배수로는 bundM·drainM 으로 따로 준다
       roadGridM: (sl ? sl.road : r.site.roadGrid) || 0,
+      aisleM: r.site.aisle || 0, // 도면 배치에서만: 구조물 사이의 좁은 통로(도로로 세지 않은 길)
       bundM: sl ? sl.bund : 0,
       drainM: sl ? sl.drain : 0,
       perimM: r.site.perim || 0,
@@ -333,6 +363,8 @@ export function hostExport(r) {
       bundWidth: sp ? sp.bund : 0,
       drainWidth: sp ? sp.drain : 0,
       fenceM: r.site.parcels ? r.site.fence : 0,
+      // 도면에서 읽은 배치: 구조물·모듈·줄 수, 떨어진 구역 수, 도로로 갈린 구획 수, 스트링에 넣지 못한 모듈 수, 도면에서 행이 돌아가 있던 각(°). 아니면 null
+      drawing: dw ? { key: dw.key, name: dw.name, tables: dw.tables, modules: dw.modules, rows: dw.rows, zones: dw.zones, blocks: dw.blocks, spare: dw.spare, rot: dw.rot } : null,
     },
     inverter: { type: p.inverter.type, ratedKw: p.inverter.ratedKw, placement: p.inverter.placement },
     capacity: { dcKwp: t.dcKwp, acKw: t.acKw, targetKwp: t.targetKwp, areaHa: t.areaHa },

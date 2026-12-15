@@ -2,12 +2,15 @@
 // 모든 값은 개념설계 비교용 대표값이며 화면에서 바꿀 수 있다.
 
 import { CABLE_FAMILIES, MV_KV, mvFamilyFor } from './cables.js';
+import { hasDrawing } from './drawing.js';
 
 export const DEFAULT_PARAMS = {
   v: 3, // 파라미터 형식 버전 (2: 트렌치 점유 기반 저감, 3: 포설·단말 공사비)
   name: '기본안',
   site: {
-    mode: 'auto', // 'auto' = 목표 용량에 맞춘 직사각형, 'polygon' = 사용자 부지
+    mode: 'auto', // 'auto' = 목표 용량에 맞춘 직사각형, 'polygon' = 사용자 부지, 'drawing' = 도면에서 읽은 배치
+    drawing: '', // 도면에서 읽은 배치의 이름표(registerDrawing 이 돌려준 값). 배치 자료는 시나리오 밖에 따로 둔다
+    back: '', // 도면을 빼면 돌아갈 방식: 'polygon' = 직접 그린 부지, '' = 자동 직사각형
     aspect: 1.6, // 동서 / 남북
     polygon: null, // [[x, y], ...] (m)
     holes: [], // 제외 구역(저수지·철탑·건물 등) 다각형 목록. 사용자 부지에서만 쓴다
@@ -366,9 +369,13 @@ export function normalizeParams(input) {
   if (!isObj(p.station.overrides)) p.station.overrides = {};
   if (!isObj(p.cables.priceOverrides)) p.cables.priceOverrides = {};
   if (!isObj(p.cables.priceBook) || !isObj(p.cables.priceBook.items)) p.cables.priceBook = null;
-  if (p.site.mode !== 'polygon' || !Array.isArray(p.site.polygon) || p.site.polygon.length < 3) {
-    p.site.mode = 'auto';
-  }
+  // 도면 배치는 그 자료가 등록되어 있을 때만 쓴다(없으면 자동 직사각형으로 돌아간다)
+  p.site.drawing = typeof p.site.drawing === 'string' ? p.site.drawing : '';
+  const ownSite = Array.isArray(p.site.polygon) && p.site.polygon.length >= 3;
+  if (p.site.mode === 'drawing' && !hasDrawing(p.site.drawing)) p.site.mode = p.site.back === 'polygon' ? 'polygon' : 'auto';
+  if (p.site.mode !== 'drawing' && (p.site.mode !== 'polygon' || !ownSite)) p.site.mode = 'auto';
+  if (p.site.mode !== 'drawing') p.site.drawing = '';
+  p.site.back = p.site.mode === 'drawing' && p.site.back === 'polygon' && ownSite ? 'polygon' : '';
   const okPt = (q) => Array.isArray(q) && q.length >= 2 && Number.isFinite(Number(q[0])) && Number.isFinite(Number(q[1]));
   p.site.holes = (Array.isArray(p.site.holes) ? p.site.holes : []).filter((h) => Array.isArray(h) && h.length >= 3 && h.every(okPt)).map((h) => h.map((q) => [Number(q[0]), Number(q[1])]));
   p.econ.install.include = !!p.econ.install.include;

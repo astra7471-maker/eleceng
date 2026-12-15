@@ -73,10 +73,167 @@ function buildParcelGroups(p, layout) {
   return { K, stripW: layout.parcel.cols, groups, tableGroup, byCell: true };
 }
 
+/** 묶음의 중심(스트링 수로 가중) */
+function centre(grp, tables) {
+  let sx = 0;
+  let sy = 0;
+  for (const m of grp.tables) {
+    const T = tables[m.t];
+    sx += ((T.x0 + T.x1) / 2) * m.n;
+    sy += T.y * m.n;
+  }
+  grp.cx = grp.strings ? sx / grp.strings : 0;
+  grp.cy = grp.strings ? sy / grp.strings : 0;
+}
+
+/**
+ * 도면 배치의 한 구역을 훑는 순서. 구획(도로로 갈린 묶음)을 폭 stripM 의 띠로 나누고, 띠의 끝에서 가장 가까운 다음 띠로
+ * 넘어가며 남↔북으로 지그재그로 훑는다. 구획이 격자로 놓여 있지 않아도 이웃한 띠끼리 차례로 이어진다.
+ * 띠는 통로와 나란하게 자른다(줄 끝이 줄마다 밀린 배치에서는 비스듬하다): 가로 자리를 편 좌표(x − sx)로 본다.
+ */
+function zoneChain(leaves, tables, stripM) {
+  const units = [];
+  for (const ids of leaves) {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const t of ids) {
+      if (tables[t].x0 - tables[t].sx < lo) lo = tables[t].x0 - tables[t].sx;
+      if (tables[t].x1 - tables[t].sx > hi) hi = tables[t].x1 - tables[t].sx;
+    }
+    const nS = Math.max(1, Math.round((hi - lo) / stripM));
+    const w = (hi - lo) / nS || 1;
+    const buckets = Array.from({ length: nS }, () => []);
+    const mid = (t) => (tables[t].x0 + tables[t].x1) / 2 - tables[t].sx;
+    for (const t of ids) buckets[Math.min(nS - 1, Math.max(0, Math.floor((mid(t) - lo) / w)))].push(t);
+    for (const b of buckets) {
+      if (!b.length) continue;
+      b.sort((p, q) => tables[p].row - tables[q].row || tables[p].x0 - tables[q].x0);
+      units.push({ ids: b, x: b.reduce((s, t) => s + mid(t), 0) / b.length, y0: tables[b[0]].y, y1: tables[b[b.length - 1]].y });
+    }
+  }
+  const chain = [];
+  const used = new Uint8Array(units.length);
+  let px = Infinity;
+  let py = Infinity;
+  for (const u of units) {
+    // 서남쪽 끝에서 시작한다
+    if (u.x + u.y0 < px + py) {
+      px = u.x;
+      py = u.y0;
+    }
+  }
+  for (let k = 0; k < units.length; k++) {
+    let best = -1;
+    let bestD = Infinity;
+    let fromTop = false;
+    for (let i = 0; i < units.length; i++) {
+      if (used[i]) continue;
+      const u = units[i];
+      const dx = Math.abs(u.x - px);
+      const d0 = dx + Math.abs(u.y0 - py);
+      const d1 = dx + Math.abs(u.y1 - py);
+      if (Math.min(d0, d1) < bestD) {
+        bestD = Math.min(d0, d1);
+        best = i;
+        fromTop = d1 < d0;
+      }
+    }
+    used[best] = 1;
+    const u = units[best];
+    if (fromTop) {
+      // 북쪽 끝에서 들어가 남쪽으로: 줄 순서만 뒤집는다(줄 안에서는 서 → 동 그대로)
+      const rev = u.ids.slice().sort((p, q) => tables[q].row - tables[p].row || tables[p].x0 - tables[q].x0);
+      chain.push(...rev);
+    } else chain.push(...u.ids);
+    px = u.x;
+    py = fromTop ? u.y0 : u.y1;
+  }
+  return chain;
+}
+
+/**
+ * 도면에서 읽은 배치: 구조물마다 얹힌 스트링 수(tables[t].n)가 다르고, 구획이 격자로 놓여 있지 않다.
+ * 구역(떨어진 덩어리)마다 기기 수를 스트링 수에 비례해 나누고, 구역 안에서는 zoneChain 의 순서대로 고르게 끊는다.
+ * 스트링이 구역을 넘나들지는 않는다(기기 수가 구역 수보다 적을 때만 이어서 끊는다).
+ */
+function buildDrawingGroups(p, layout) {
+  const { tables, dims, zones } = layout;
+  const total = layout.strings;
+  const fixed = p.inverter.type === 'central' ? 0 : Math.round(Number(p.inverter.count) || 0);
+  const nFixed = fixed > 0 ? Math.max(1, Math.min(fixed, total || 1)) : 0;
+  const K0 = nFixed ? Math.max(1, Math.ceil(total / nFixed)) : stringsPerDevice(p, dims);
+  const nGroups = nFixed || Math.max(1, Math.ceil(total / K0));
+  const wired = tables.reduce((s, T) => s + (T.n > 0 ? 1 : 0), 0);
+  const perTable = total / Math.max(1, wired);
+  const step = dims.tableLen + p.layout.tableGap;
+  const pitch = layout.drawing.pitch || p.layout.rowPitch;
+  const stripW = Math.max(1, Math.round(Math.sqrt((K0 / Math.max(perTable, 1e-9)) * (pitch / step))));
+  const chains = zones.map((z) => zoneChain(z.blocks, tables, stripW * step));
+
+  // 구역별 기기 수. 떨어진 구역끼리는 기기를 함께 쓰지 못하므로 구역마다 필요한 만큼(스트링 수 ÷ 대당 스트링 수, 올림) 둔다.
+  // 대수가 정해져 있으면(인버터 대수 지정) 구역마다 한 대씩 준 뒤, 대당 스트링이 가장 많은 구역부터 한 대씩 더 준다(가장 많이 걸린 기기의 부담이 가장 작아진다).
+  const live = zones.map((z, i) => i).filter((i) => zones[i].strings > 0);
+  let parts;
+  if (live.length <= 1 || (nFixed && nGroups < live.length)) parts = [{ chain: [].concat(...chains), n: nGroups }];
+  else if (!nFixed) parts = live.map((i) => ({ chain: chains[i], n: Math.max(1, Math.ceil(zones[i].strings / K0)) }));
+  else {
+    const count = live.map(() => 1);
+    for (let rest = nGroups - live.length; rest > 0; rest--) {
+      let most = 0;
+      for (let k = 1; k < live.length; k++) if (zones[live[k]].strings / count[k] > zones[live[most]].strings / count[most]) most = k;
+      count[most]++;
+    }
+    parts = live.map((i, k) => ({ chain: chains[i], n: Math.min(count[k], zones[i].strings) }));
+  }
+
+  const groups = [];
+  const tableGroup = new Int32Array(tables.length).fill(-1);
+  let K = 1;
+  for (const part of parts) {
+    const chain = part.chain.filter((t) => tables[t].n > 0);
+    const sum = chain.reduce((s, t) => s + tables[t].n, 0);
+    let oi = 0;
+    let left = chain.length ? tables[chain[0]].n : 0;
+    let assigned = 0;
+    for (let g = 0; g < part.n; g++) {
+      const want = Math.round(((g + 1) * sum) / part.n) - assigned;
+      const grp = { id: groups.length, strings: 0, tables: [], cx: 0, cy: 0 };
+      let need = want;
+      while (need > 0 && oi < chain.length) {
+        const take = Math.min(need, left);
+        const t = chain[oi];
+        grp.tables.push({ t, n: take });
+        if (tableGroup[t] < 0 || take * 2 > tables[t].n) tableGroup[t] = grp.id;
+        need -= take;
+        left -= take;
+        grp.strings += take;
+        if (left === 0) {
+          oi++;
+          left = oi < chain.length ? tables[chain[oi]].n : 0;
+        }
+      }
+      assigned += grp.strings;
+      if (grp.strings > 0) {
+        centre(grp, tables);
+        groups.push(grp);
+        if (grp.strings > K) K = grp.strings;
+      }
+    }
+    // 스트링을 매기지 못한 구조물(모듈이 이웃 구조물의 스트링에 들어간 것)은 훑는 순서로 바로 앞 구조물의 기기에 딸린 것으로 그린다
+    let prev = -1;
+    for (const t of part.chain) {
+      if (tableGroup[t] >= 0) prev = tableGroup[t];
+      else if (prev >= 0) tableGroup[t] = prev;
+    }
+  }
+  return { K, stripW, groups, tableGroup };
+}
+
 /**
  * @returns {{ K:number, stripW:number, groups:{id:number, strings:number, tables:{t:number,n:number}[], cx:number, cy:number, cell?:number}[], tableGroup:Int32Array }}
  */
 export function buildGroups(p, layout) {
+  if (layout.drawing) return buildDrawingGroups(p, layout);
   if (layout.parcels) return buildParcelGroups(p, layout);
   const { tables, dims } = layout;
   const spt = p.table.stringsPerTable;

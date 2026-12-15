@@ -38,6 +38,7 @@
   --map-bund: #b89c68;
   --map-drain: #a9c3d6;
   --map-parcel: #8a7a55;
+  --map-plan: #a9b1b8;
   --table: #cdd4da;
   --zone-1: #c8d2dc;
   --zone-2: #ddd5c3;
@@ -82,6 +83,7 @@
     --map-bund: #6b5632;
     --map-drain: #2c4658;
     --map-parcel: #9a8a62;
+    --map-plan: #4d5861;
     --table: #2f3942;
     --zone-1: #2c3742;
     --zone-2: #3c372b;
@@ -123,6 +125,7 @@
   --map-bund: #6b5632;
   --map-drain: #2c4658;
   --map-parcel: #9a8a62;
+  --map-plan: #4d5861;
   --table: #2f3942;
   --zone-1: #2c3742;
   --zone-2: #3c372b;
@@ -150,6 +153,10 @@ body {
 }
 [hidden] {
   display: none !important;
+}
+/* 보일 조건이 있는 특수 입력 항목을 감싼 겹: 배치에는 끼어들지 않는다 */
+.f-custom {
+  display: contents;
 }
 button,
 input,
@@ -974,6 +981,14 @@ input[type='range'] {
   border: 1px solid var(--ink-2);
   border-radius: 2px;
   background: linear-gradient(var(--ink-2), var(--ink-2)) center / 8px 1.5px no-repeat;
+}
+/* 도면에서 읽은 배치: 바탕에 깐 도면의 선 */
+.mk.pl {
+  width: 14px;
+  height: 8px;
+  border: 1px solid var(--ink-3);
+  border-right-color: transparent;
+  transform: skewX(-18deg);
 }
 /* 필지로 나눈 배치의 범례: 둑·농로·배수로 띠와 빠진 필지 */
 .mk.band {

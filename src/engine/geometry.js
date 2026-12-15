@@ -182,3 +182,27 @@ export function isSimplePolygon(poly) {
   }
   return true;
 }
+
+/**
+ * 두 선분 (a → b), (c → d) 가 만나는 자리. 만나면 { t, u }(각 선분의 시작에서 잰 비율 0~1), 아니면 null.
+ * 끝이 상대 선분에 tol (m) 안으로 닿아 있어도 만나는 것으로 본다. 나란한 선분은 만나지 않는 것으로 본다.
+ */
+export function segmentsMeet(ax, ay, bx, by, cx, cy, dx, dy, tol = 1e-3) {
+  const rx = bx - ax;
+  const ry = by - ay;
+  const sx = dx - cx;
+  const sy = dy - cy;
+  const lr = Math.hypot(rx, ry);
+  const ls = Math.hypot(sx, sy);
+  if (lr <= 0 || ls <= 0) return null;
+  const den = rx * sy - ry * sx;
+  if (Math.abs(den) < 1e-9 * lr * ls) return null;
+  const qx = cx - ax;
+  const qy = cy - ay;
+  const t = (qx * sy - qy * sx) / den;
+  const u = (qx * ry - qy * rx) / den;
+  const et = tol / lr;
+  const eu = tol / ls;
+  if (t < -et || t > 1 + et || u < -eu || u > 1 + eu) return null;
+  return { t: t < 0 ? 0 : t > 1 ? 1 : t, u: u < 0 ? 0 : u > 1 ? 1 : u };
+}

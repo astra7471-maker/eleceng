@@ -29,12 +29,17 @@ export function scheduleRows(r) {
 
 /**
  * 배선도를 DXF(R12 ASCII)로. 단위는 m, 원점은 부지 좌표 그대로.
+ * 도면에서 읽은 배치면 그 도면의 좌표와 단위로 되돌려 적고, 레이어 이름 앞에 PV_ 를 붙인다(그 도면에 겹쳐 붙여도 제자리에 앉고 레이어가 섞이지 않게).
  * @param full true 면 구조물과 DC 스트링 경로까지, false 면 부지·도로·집전·내부망·기기만
  */
 export function toDxf(r, full = true) {
   const out = [];
   const w = (code, value) => out.push(String(code), String(value));
   const n = (v) => (Math.round(v * 1000) / 1000).toString();
+  const tf = (r.site.drawing && r.site.drawing.tf) || null;
+  const pre = tf ? 'PV_' : '';
+  const [cos, sin] = tf ? [Math.cos(tf[2]), Math.sin(tf[2])] : [1, 0];
+  const at = (x, y) => (tf ? [tf[0] + tf[3] * (x * cos - y * sin), tf[1] + tf[3] * (x * sin + y * cos)] : [x, y]);
   const LAYERS = [
     ['SITE', 7],
     ['ROAD', 8],
@@ -58,7 +63,7 @@ export function toDxf(r, full = true) {
   w(70, LAYERS.length);
   for (const [name, color] of LAYERS) {
     w(0, 'LAYER');
-    w(2, name);
+    w(2, pre + name);
     w(70, 0);
     w(62, color);
     w(6, 'CONTINUOUS');
@@ -68,20 +73,24 @@ export function toDxf(r, full = true) {
   w(0, 'SECTION');
   w(2, 'ENTITIES');
   const line = (layer, x1, y1, x2, y2) => {
+    const a = at(x1, y1);
+    const b = at(x2, y2);
     w(0, 'LINE');
-    w(8, layer);
-    w(10, n(x1));
-    w(20, n(y1));
-    w(11, n(x2));
-    w(21, n(y2));
+    w(8, pre + layer);
+    w(10, n(a[0]));
+    w(20, n(a[1]));
+    w(11, n(b[0]));
+    w(21, n(b[1]));
   };
   const text = (layer, x, y, hgt, str) => {
+    const a = at(x, y);
     w(0, 'TEXT');
-    w(8, layer);
-    w(10, n(x));
-    w(20, n(y));
-    w(40, n(hgt));
+    w(8, pre + layer);
+    w(10, n(a[0]));
+    w(20, n(a[1]));
+    w(40, n(tf ? hgt * tf[3] : hgt));
     w(1, str);
+    if (tf) w(50, n((tf[2] * 180) / Math.PI));
   };
   const box = (layer, x, y, half) => {
     line(layer, x - half, y - half, x + half, y - half);
@@ -91,7 +100,7 @@ export function toDxf(r, full = true) {
   };
 
   // 부지 경계와 제외 구역 둘레
-  for (const ring of [r.site.poly, ...(r.site.holes || [])]) {
+  for (const ring of [r.site.poly, ...(r.site.holes || []), ...(r.site.more || [])]) {
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i];
       const b = ring[(i + 1) % ring.length];
@@ -116,14 +125,18 @@ export function toDxf(r, full = true) {
       line('PARCEL_OUT', c.x0, c.y0, c.x1, c.y1);
       line('PARCEL_OUT', c.x0, c.y1, c.x1, c.y0);
     }
+  } else if (r.site.roadSegs) {
+    // 도면에서 읽은 배치: 길은 선분 그대로, 구역끼리 잇는 선도 함께
+    for (const q of r.site.roadSegs) line('ROAD', q[0], q[1], q[2], q[3]);
+    for (const q of r.site.links || []) line('ROAD', q[0], q[1], q[2], q[3]);
   } else {
     for (const x of r.site.roadsV) line('ROAD', x, bb.minY, x, bb.maxY);
     for (const y of r.site.roadsH) line('ROAD', bb.minX, y, bb.maxX, y);
   }
 
   if (full) {
-    const hd = r.dims.tableDepth / 2;
     for (const T of r.tables) {
+      const hd = (T.d || r.dims.tableDepth) / 2;
       line('TABLE', T.x0, T.y - hd, T.x1, T.y - hd);
       line('TABLE', T.x1, T.y - hd, T.x1, T.y + hd);
       line('TABLE', T.x1, T.y + hd, T.x0, T.y + hd);

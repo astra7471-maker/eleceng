@@ -3,6 +3,7 @@
 // 남북 도로 사이의 띠를 '밴드', 동서 도로 사이의 묶음을 '블록'이라 부른다.
 
 import { bboxOf, ensureCCW, polygonArea, rectInside, rectTouchesPolygon } from './geometry.js';
+import { buildDrawingLayout, getDrawing } from './drawing.js';
 
 /** 모듈·구조물 치수와 스트링 용량 */
 export function tableDims(p) {
@@ -61,8 +62,14 @@ function autoRect(p, d, nTables) {
   ];
 }
 
+/** 도면에서 읽은 배치로 계산하는 경우인지(그 배치가 등록되어 있어야 한다 → drawing.js) */
+export function drawingMode(p) {
+  return p.site.mode === 'drawing' && !!getDrawing(p.site.drawing);
+}
+
 /** 단위 발전소로 나눈 단지를 필지(경지정리 구획)로 나눠 배치하는 경우인지 */
 export function parcelMode(p) {
+  if (drawingMode(p)) return false; // 도면에서 읽은 배치는 그 자리 그대로 놓는다
   return p.station.plants > 0 && p.layout.parcel !== false && !(p.site.mode === 'polygon' && Array.isArray(p.site.polygon) && p.site.polygon.length >= 3);
 }
 
@@ -302,6 +309,7 @@ function buildParcelLayout(p, d) {
  */
 export function buildLayout(p) {
   const d = tableDims(p);
+  if (drawingMode(p)) return buildDrawingLayout(p, d, getDrawing(p.site.drawing));
   if (parcelMode(p)) return buildParcelLayout(p, d);
   const L = p.layout;
   const targetTables = Math.max(1, Math.round((L.dcMWp * 1000) / d.tableKwp));

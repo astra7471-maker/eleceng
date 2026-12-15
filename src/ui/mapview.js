@@ -37,7 +37,7 @@ export class MapView {
     this.tip = h('div', { class: 'map-tip', hidden: true });
     root.append(this.canvas, this.tip);
     this.ctx = this.canvas.getContext('2d');
-    this.layers = { tables: true, zones: false, dc: true, col: true, mv: true, devices: true, labels: true, parcels: true };
+    this.layers = { tables: true, zones: false, dc: true, col: true, mv: true, devices: true, labels: true, parcels: true, plan: true };
     this.mode = 'select';
     this.scale = 1;
     this.ox = 0;
@@ -159,7 +159,7 @@ export class MapView {
 
   // ── 준비 ────────────────────────────────────────────────────────
   readColors() {
-    const names = ['map-bg', 'map-site', 'map-road', 'map-farm', 'map-bund', 'map-drain', 'map-parcel', 'ink', 'ink-2', 'ink-3', 'surface', 'line-2', 's-dc', 's-col', 's-mv', 'table', 'sel'];
+    const names = ['map-bg', 'map-site', 'map-road', 'map-farm', 'map-bund', 'map-drain', 'map-parcel', 'map-plan', 'ink', 'ink-2', 'ink-3', 'surface', 'line-2', 's-dc', 's-col', 's-mv', 'table', 'sel'];
     for (const n of names) this.colors[n] = cssVar(`--${n}`);
     this.colors.zones = [];
     for (let i = 1; i <= ZONES; i++) this.colors.zones.push(cssVar(`--zone-${i}`));
@@ -186,12 +186,13 @@ export class MapView {
     }
     this.zone = zone;
 
-    const hd = r.dims.tableDepth / 2;
+    const depth = r.dims.tableDepth / 2;
     this.tableAll = new Path2D();
     this.tableZones = Array.from({ length: ZONES }, () => new Path2D());
     this.tableByStation = Array.from({ length: N }, () => new Path2D());
     for (let t = 0; t < r.tables.length; t++) {
       const T = r.tables[t];
+      const hd = T.d ? T.d / 2 : depth; // 도면에서 읽은 배치는 구조물마다 폭이 다르다
       const dev = r.tableDev[t];
       const st = dev >= 0 && r.devices[dev] ? r.devices[dev].station : -1;
       this.tableAll.rect(T.x0, T.y - hd, T.x1 - T.x0, 2 * hd);
@@ -203,11 +204,23 @@ export class MapView {
 
     // 부지와 제외 구역을 한 경로에 담아 짝홀(evenodd) 규칙으로 칠하면 제외 구역이 뚫려 보인다
     this.sitePath = new Path2D();
-    for (const ring of [r.site.poly, ...(r.site.holes || [])]) {
+    // 도면에서 읽은 배치는 떨어진 구역마다 둘레가 따로 있다(more)
+    for (const ring of [r.site.poly, ...(r.site.holes || []), ...(r.site.more || [])]) {
       ring.forEach((p, i) => (i ? this.sitePath.lineTo(p[0], p[1]) : this.sitePath.moveTo(p[0], p[1])));
       this.sitePath.closePath();
     }
     this.roadPath = new Path2D();
+    this.roadWidths = null;
+    this.linkPath = null;
+    // 도면에 그려진 경계·도로·건물 같은 선(바탕에 옅게 깐다)
+    this.planPath = null;
+    if (r.site.drawing && r.site.drawing.bg && r.site.drawing.bg.length) {
+      this.planPath = new Path2D();
+      for (const q of r.site.drawing.bg) {
+        this.planPath.moveTo(q[0], q[1]);
+        for (let i = 2; i < q.length; i += 2) this.planPath.lineTo(q[i], q[i + 1]);
+      }
+    }
     const bb = r.site.bbox;
     // 필지로 나눈 배치: 필지 사이 틈을 종류(둑·농로·배수로)별로 따로 그리고, 필지·빠진 필지·남는 자리의 사각형을 준비한다
     this.strips = null;
@@ -232,6 +245,22 @@ export class MapView {
       this.parcelPath = rects(r.site.parcels);
       this.skipPath = rects(r.site.skipped);
       this.emptyPath = rects(r.site.empties);
+    } else if (r.site.roadSegs) {
+      // 도면에서 읽은 배치: 구조물 사이 빈 곳에서 잡은 길(통로·도로)과, 떨어진 구역을 잇는 선
+      // 길은 도면에서 잰 빈 폭대로 그린다(1~8 m, 0.5 m 단위로 묶어서)
+      const byWidth = new Map();
+      for (const q of r.site.roadSegs) {
+        const w = Math.round(Math.min(8, Math.max(1, q[4] || 1)) * 2) / 2;
+        if (!byWidth.has(w)) byWidth.set(w, new Path2D());
+        byWidth.get(w).moveTo(q[0], q[1]);
+        byWidth.get(w).lineTo(q[2], q[3]);
+      }
+      this.roadWidths = [...byWidth].sort((a, b) => b[0] - a[0]);
+      this.linkPath = new Path2D();
+      for (const q of r.site.links || []) {
+        this.linkPath.moveTo(q[0], q[1]);
+        this.linkPath.lineTo(q[2], q[3]);
+      }
     } else {
       for (const x of r.site.roadsV) {
         this.roadPath.moveTo(x, bb.minY);
@@ -343,10 +372,29 @@ export class MapView {
     ctx.save();
     ctx.clip(this.sitePath, 'evenodd');
     ctx.strokeStyle = col['map-road'];
-    ctx.lineWidth = Math.max(r.params.layout.roadWidth, 1.5 / s);
     ctx.lineCap = 'butt';
-    ctx.stroke(this.roadPath);
+    if (this.roadWidths) {
+      for (const [w, path] of this.roadWidths) {
+        ctx.lineWidth = Math.max(w, 1.5 / s);
+        ctx.stroke(path);
+      }
+    } else {
+      ctx.lineWidth = Math.max(r.params.layout.roadWidth, 1.5 / s);
+      ctx.stroke(this.roadPath);
+    }
     ctx.restore();
+    if (this.linkPath) {
+      ctx.strokeStyle = col['map-road'];
+      ctx.lineWidth = 1.5 / s;
+      ctx.setLineDash([6 / s, 5 / s]);
+      ctx.stroke(this.linkPath);
+      ctx.setLineDash([]);
+    }
+    if (this.planPath && L.plan) {
+      ctx.strokeStyle = col['map-plan'];
+      ctx.lineWidth = (this.static ? 0.6 : 1) / s;
+      ctx.stroke(this.planPath);
+    }
     if (this.strips) {
       // 빠진 필지와 격자의 남는 자리는 부지가 아니므로 바탕 빛으로 덮는다
       ctx.fillStyle = col['map-bg'];
@@ -423,7 +471,7 @@ export class MapView {
       ctx.globalAlpha = 1;
     }
     // 행마다의 DC 스트링 선은 넓게 볼 때 숨기고, 확대할수록 또렷하게 그린다(행 간격이 화면에서 넓어지는 만큼)
-    const rowPx = r.params.layout.rowPitch * s;
+    const rowPx = (r.site.drawing ? r.site.drawing.pitch : r.params.layout.rowPitch) * s;
     const dcFade = Math.min(1, Math.max(0, (rowPx - DC_LOD[0]) / (DC_LOD[1] - DC_LOD[0])));
     const dcShown = dcFade > 0 || r.atStation;
     if (dcShown !== this.dcShown) {
@@ -652,6 +700,7 @@ export class MapView {
   /** 축척 막대와 방위표 */
   renderDecor(ctx, W, H) {
     const col = this.colors;
+    const r = this.r;
     const steps = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
     let len = steps[steps.length - 1];
     for (const v of steps) {
@@ -681,23 +730,33 @@ export class MapView {
     ctx.fillText(label, x0 + px + 6, y0 + 1);
 
     if (this.static) return; // 미리보기에는 축척 막대만
+    // 방위표. 도면에서 읽은 배치는 행이 가로가 되게 돌려 놓았으므로, 도면의 위쪽을 가리키게 같은 각만큼 돌리고
+    // 이름도 북(N) 대신 ‘도면 위’로 적는다(도면의 위쪽이 북쪽인지는 이 자료로 알 수 없다)
+    const drawn = r.site.drawing || null;
     const nx = W - 24;
     const ny = 30;
+    const a = drawn ? (drawn.rot * Math.PI) / 180 : 0;
+    ctx.save();
+    ctx.translate(nx, ny + 1);
+    ctx.rotate(a);
     ctx.strokeStyle = col.ink;
     ctx.lineWidth = 1.25;
     ctx.beginPath();
-    ctx.moveTo(nx, ny + 12);
-    ctx.lineTo(nx, ny - 10);
+    ctx.moveTo(0, 11);
+    ctx.lineTo(0, -11);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(nx, ny - 14);
-    ctx.lineTo(nx - 4.5, ny - 5);
-    ctx.lineTo(nx + 4.5, ny - 5);
+    ctx.moveTo(0, -15);
+    ctx.lineTo(-4.5, -6);
+    ctx.lineTo(4.5, -6);
     ctx.closePath();
     ctx.fill();
+    ctx.restore();
     ctx.font = `600 10px ${this.font}`;
     ctx.textBaseline = 'middle';
-    ctx.fillText('N', nx - 3.5, ny + 20);
+    ctx.textAlign = 'center';
+    ctx.fillText(drawn ? '도면 위' : 'N', nx, ny + 20);
+    ctx.textAlign = 'start';
   }
 
   // ── 상호작용 ────────────────────────────────────────────────────

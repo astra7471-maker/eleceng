@@ -1,6 +1,6 @@
 // 화면 조립과 상태 관리
 
-import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, familyOf, getPath, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, migrateParams, normalizeParams, optimizeDesign, parcelMode, runSweep, sensitivity, setPath, summarize } from '../engine/index.js';
+import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, familyOf, getPath, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, hasDrawing, migrateParams, normalizeParams, optimizeDesign, parcelMode, registerDrawing, runSweep, sensitivity, setPath, summarize } from '../engine/index.js';
 import { connectHost, isEmbedded } from './embed.js';
 import { toDxf } from './exporters.js';
 import { parseBoundary } from './geoimport.js';
@@ -52,7 +52,7 @@ const state = {
   scenarios: [],
   activeId: '',
   tab: 'boq',
-  layers: { zones: false, dc: true, col: true, mv: true, devices: true, labels: true, parcels: true },
+  layers: { zones: false, dc: true, col: true, mv: true, devices: true, labels: true, parcels: true, plan: true },
   open: { site: true, inverter: true, station: true, mv: true, cables: false, econ: false },
   sweep: { axis: 'stations', series: 'placement', view: 'cost', values: {} },
   compareView: 'cost',
@@ -240,6 +240,7 @@ function renderHostNote() {
     const g = hostGcr(host.design);
     parts.push(`설비용량·모듈·인버터${g ? `와 행 간격(지면피복률 ${num(g, 2)})` : ''}은 견적기의 설계 조건을 따릅니다(여기서는 잠겨 있습니다).`);
   }
+  if (host.design && host.design.drawing && hasDrawing(host.design.drawing)) parts.push('구조물 배치는 견적기에서 가져온 도면을 따릅니다.');
   if (host.prices && host.prices.items) parts.push(`케이블 단가는 견적기의 단가 공식${host.prices.label ? `(${host.prices.label})` : ''}을 씁니다. 공식에 없는 굵기는 이 화면의 추정식을 씁니다.`);
   else parts.push('케이블 단가는 이 화면의 추정식을 씁니다.');
   el.hostNote.textContent = parts.join(' ');
@@ -396,8 +397,8 @@ function recompute() {
 }
 
 // ── 배선도 도구막대 · 표제란 ──────────────────────────────────────
-// 도구막대를 다시 그려야 하는지 가리는 값: 내부망 전압 이름, 필지로 나눈 배치인지, 집전 방식(저압 AC · DC 간선), 인버터를 수배전반 옆에 모았는지
-const toolsKey = () => (result ? `${result.mvName}|${result.site.parcels ? 1 : 0}|${result.collector}|${result.atStation ? 1 : 0}` : '');
+// 도구막대를 다시 그려야 하는지 가리는 값: 내부망 전압 이름, 필지로 나눈 배치인지, 집전 방식(저압 AC · DC 간선), 인버터를 수배전반 옆에 모았는지, 도면에서 읽은 배치인지
+const toolsKey = () => (result ? `${result.mvName}|${result.site.parcels ? 1 : 0}|${result.collector}|${result.atStation ? 1 : 0}|${result.site.drawing ? 1 : 0}` : '');
 
 /** 빠진 필지를 켜고 끈다(k 열, j 행). 땅은 모든 배선안이 함께 쓰므로 필지로 나눈 안에는 모두 적용한다. k 가 없으면 모두 되살린다 */
 function toggleParcel(k, j) {
@@ -422,6 +423,7 @@ function renderTools() {
   const r = result;
   const central = !!(r && r.collector === 'dcMain');
   const parcels = !!(r && r.site.parcels);
+  const drawn = !!(r && r.site.drawing); // 도면에서 읽은 배치: 구조물과 둘레가 도면에서 정해져 부지를 끌어 고칠 수 없다
   // 표시 단추는 범례를 겸한다: [켜고 끄는 것, 이름, 설명, 기호]
   const layerDefs = [
     ['dc', 'DC 스트링', '스트링에서 인버터(접속반)까지의 DC 케이블. 넓게 볼 때는 숨기고, 확대하면 행마다 나타납니다', 'ln'],
@@ -433,10 +435,11 @@ function renderTools() {
   // 필지로 나눈 배치는 필지 하나가 곧 수배전반 하나의 구역이라 구역 색이 필요 없다
   if (!parcels) layerDefs.push(['zones', '구역 색', '수배전반별로 어레이를 다른 색으로 칠합니다. 꺼 두어도 수배전반을 누르면 그 구역이 칠해집니다', 'mk zn']);
   layerDefs.push(['labels', '이름표', '수배전반 이름(T01…)과 변전소(S/S) 표시', 'mk nm']);
+  if (drawn && r.site.drawing.bg.length) layerDefs.push(['plan', '도면 선', '도면에 그려진 경계·도로·건물 같은 선을 바탕에 옅게 깝니다. 계산에는 쓰지 않습니다', 'mk pl']);
   // 필지로 나눈 배치일 때만: 필지 경계와 둑·농로·배수로 표시
   if (parcels) layerDefs.push(['parcels', '필지·둑', '경지정리 필지(발전소 하나씩)의 경계, 필지 사이 둑·농로·배수로, 빠진 필지', 'mk band']);
   // 필지로 나눈 배치에서는 부지 경계를 끌어 고치는 대신 필지를 하나씩 뺀다
-  if ((ui.mapMode === 'site' && parcels) || (ui.mapMode === 'parcel' && !parcels)) {
+  if ((ui.mapMode === 'site' && (parcels || drawn)) || (ui.mapMode === 'parcel' && !parcels)) {
     ui.mapMode = 'select';
     map.setMode('select');
   }
@@ -476,7 +479,7 @@ function renderTools() {
     h(
       'div',
       { class: 'tool-group' },
-      edit,
+      drawn ? null : edit,
       h(
         'div',
         { class: 'tool-zoom', role: 'group', 'aria-label': '확대 · 축소' },
@@ -567,10 +570,10 @@ function renderMapExport() {
   const name = () => `${(active().params.name || 'pv-cable').replace(/[\\/:*?"<>|]/g, '_')}.dxf`;
   const out = [];
   if (STANDALONE) {
-    const save = h('button', { type: 'button', class: 'btn small quiet', id: 'dxf-save', text: 'DXF 저장', title: '구조물·DC 스트링까지 넣은 CAD 파일(DXF, 단위 m)을 저장합니다' });
+    const save = h('button', { type: 'button', class: 'btn small quiet', id: 'dxf-save', text: 'DXF 저장', title: '구조물·DC 스트링까지 넣은 CAD 파일(DXF)을 저장합니다. 단위는 m 이고, 도면에서 가져온 배치면 그 도면의 좌표와 단위 그대로입니다' });
     save.addEventListener('click', () => {
       download(name(), toDxf(result, true), 'application/dxf');
-      status.textContent = '구조물·DC 스트링까지 포함한 DXF 를 저장했습니다 (단위 m).';
+      status.textContent = result.site.drawing && result.site.drawing.tf ? '가져온 도면의 좌표·단위 그대로 DXF 를 저장했습니다. CAD 에서 ‘원래 좌표로 붙여넣기’하면 제자리에 앉습니다.' : '구조물·DC 스트링까지 포함한 DXF 를 저장했습니다 (단위 m).';
     });
     out.push(save);
   }
@@ -741,7 +744,7 @@ function renderTab() {
   } else if (tab === 'optimize') renderOptimize(el.panel, panelUi);
   else if (tab === 'sweep') renderSweep(el.panel, panelUi);
   else if (tab === 'cables') renderCableDb(el.panel, result, panelUi);
-  else renderNotes(el.panel);
+  else renderNotes(el.panel, result);
   if (focusId) {
     const f = document.getElementById(focusId);
     if (f) f.focus();
@@ -1134,7 +1137,9 @@ function start() {
       design(msg) {
         if (!host.started) return;
         hostTheme(msg);
+        if (msg.drawing) registerDrawing(msg.drawing);
         if (msg.design) host.design = msg.design;
+        askDrawing();
         if ('prices' in msg) host.prices = msg.prices;
         renderHostNote();
         if (applyHost(false)) recompute();
@@ -1188,11 +1193,20 @@ function hostTheme(msg) {
   host.vars = next;
 }
 
+/** 설계 조건이 가리키는 도면 배치를 아직 받지 못했으면 바깥 프로그램에 달라고 한다(받을 때까지는 자동 배치로 계산된다) */
+function askDrawing() {
+  const key = host.design && typeof host.design.drawing === 'string' ? host.design.drawing : '';
+  if (key && !hasDrawing(key) && host.link) host.link.post('need', { what: 'drawing', key });
+}
+
 /** 내장 모드: 바깥 프로그램이 준 저장 상태·설계 조건·단가표로 시작한다 */
 function hostInit(msg) {
   host.started = true;
   hostTheme(msg);
+  // 도면에서 읽은 배치는 저장해 둔 화면 상태보다 먼저 넣는다(그래야 그 배치를 쓰던 안이 그대로 살아난다)
+  if (msg.drawing) registerDrawing(msg.drawing);
   host.design = msg.design || null;
+  askDrawing();
   host.prices = 'prices' in msg ? msg.prices : undefined;
   try {
     if (msg.state) restore(msg.state, true);
