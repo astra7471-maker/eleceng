@@ -52,7 +52,7 @@ async function open(width, height, scheme) {
   await page.screenshot({ path: join(outDir, '01-desktop-light.png') });
   const kpi = await page.locator('.kpi-v').first().innerText();
   check(/\d/.test(kpi), `핵심 수치 표시: ${kpi.replace(/\s+/g, ' ')}`);
-  check((await page.locator('.scn-tab').count()) === 4, '예시 시나리오 4개 (33kV 내부망 포함)');
+  check((await page.locator('.scn-tab').count()) === 3, '예시 시나리오 3개');
   check((await page.locator('#panel table tbody tr').count()) > 3, '물량표 행이 있음');
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   check(overflow <= 0, `가로 넘침 없음 (${overflow}px)`);
@@ -79,7 +79,7 @@ async function open(width, height, scheme) {
     await page.waitForTimeout(name === '시나리오 비교' ? 900 : 200);
     check((await page.locator(`#panel ${sel}`).count()) > 0, `탭 “${name}” 내용 표시`);
     if (name === '시나리오 비교') {
-      await page.waitForFunction(() => document.querySelectorAll('#panel .minimap canvas').length === 4, null, { timeout: 20000 });
+      await page.waitForFunction(() => document.querySelectorAll('#panel .minimap canvas').length === 3, null, { timeout: 20000 });
       await page.waitForTimeout(400);
       const drawn = await page.evaluate(() =>
         Array.from(document.querySelectorAll('#panel .minimap canvas')).map((c) => {
@@ -89,7 +89,7 @@ async function open(width, height, scheme) {
           return seen.size;
         }),
       );
-      check(drawn.length === 4 && drawn.every((n) => n > 12), `비교 탭 배선도 미리보기 4개 (${drawn.join(', ')}색)`);
+      check(drawn.length === 3 && drawn.every((n) => n > 12), `비교 탭 배선도 미리보기 3개 (${drawn.join(', ')}색)`);
       await page.screenshot({ path: join(outDir, '04-compare.png'), fullPage: true });
     }
   }
@@ -258,7 +258,7 @@ async function open(width, height, scheme) {
   // 시나리오 복제 · 이름 · 삭제
   await page.locator('.scn-act', { hasText: '복제' }).click();
   await page.waitForTimeout(500);
-  check((await page.locator('.scn-tab').count()) === 5, '시나리오 복제');
+  check((await page.locator('.scn-tab').count()) === 4, '시나리오 복제');
   await page.locator('.scn-act', { hasText: '이름' }).click();
   await page.fill('#scn-rename', '검토안 X');
   await page.keyboard.press('Enter');
@@ -267,25 +267,25 @@ async function open(width, height, scheme) {
   await page.reload();
   await page.waitForSelector('.kpi');
   await page.waitForTimeout(400);
-  check((await page.locator('.scn-tab').count()) === 5 && /검토안 X/.test(await page.locator('.scn-tab.on').innerText()), '새로고침 후에도 시나리오 유지(브라우저 저장)');
+  check((await page.locator('.scn-tab').count()) === 4 && /검토안 X/.test(await page.locator('.scn-tab.on').innerText()), '새로고침 후에도 시나리오 유지(브라우저 저장)');
   await page.locator('.scn-act', { hasText: '삭제' }).click();
   await page.locator('.scn-act', { hasText: '삭제 확인' }).click();
   await page.waitForTimeout(400);
-  check((await page.locator('.scn-tab').count()) === 4, '시나리오 삭제(두 번 눌러 확인)');
+  check((await page.locator('.scn-tab').count()) === 3, '시나리오 삭제(두 번 눌러 확인)');
 
   // 내보내기 → 불러오기
   await page.locator('#data-menu > summary').click();
   await page.locator('#data-menu button', { hasText: '내보내기' }).click();
   await page.waitForTimeout(200);
   const json = await page.inputValue('#data-json');
-  check(json.includes('pv-cable-planner') && JSON.parse(json).scenarios.length === 4, '시나리오 텍스트 내보내기');
+  check(json.includes('pv-cable-planner') && JSON.parse(json).scenarios.length === 3, '시나리오 텍스트 내보내기');
   await page.locator('#data-menu button', { hasText: '불러오기' }).first().click();
   await page.waitForTimeout(900);
-  check((await page.locator('.scn-tab').count()) === 8, '텍스트에서 시나리오 불러오기');
+  check((await page.locator('.scn-tab').count()) === 6, '텍스트에서 시나리오 불러오기');
   await page.locator('#data-menu button', { hasText: '예시로 초기화' }).click();
   await page.locator('#data-menu button', { hasText: '모든 시나리오를 지우고' }).click();
   await page.waitForTimeout(600);
-  check((await page.locator('.scn-tab').count()) === 4, '예시로 초기화');
+  check((await page.locator('.scn-tab').count()) === 3, '예시로 초기화');
   await ctx.close();
 }
 
@@ -311,7 +311,7 @@ async function open(width, height, scheme) {
   await page.fill('#opt-stations', '12, 16, 20');
   await page.keyboard.press('Tab');
   await page.waitForTimeout(200);
-  check(/72개 조합/.test(await page.locator('#opt-run').innerText()), '조합 수 표시 (배치 3 × 집전 2 × 수배전반 3 × 전압 2 × 도체 2 = 72)');
+  check(/36개 조합/.test(await page.locator('#opt-run').innerText()), '조합 수 표시 (배치 3 × 집전 2 × 수배전반 3 × 도체 2 = 36)');
   await page.click('#opt-run');
   await page.waitForSelector('#opt-best', { timeout: 120000 });
   await page.waitForTimeout(300);
@@ -319,14 +319,13 @@ async function open(width, height, scheme) {
     const r = window.__pvOpt();
     return r ? { runs: r.runs.length, feasible: r.feasibleCount, best: r.runs[r.best].value, min: Math.min(...r.runs.filter((x) => x.feasible).map((x) => x.value)), effects: r.effects.length } : null;
   });
-  check(opt && opt.runs === 72 && Math.abs(opt.best - opt.min) < 1e-9, `최적화 72개 조합 계산, 최적 ${opt ? opt.best.toFixed(1) : '?'} 억원이 최솟값`);
-  check((await page.locator('#panel .eff').count()) === opt.effects && opt.effects === 5 && /내부망 전압/.test(await page.locator('#panel').innerText()), '선택지별 영향 5개 변수(내부망 전압 포함)');
+  check(opt && opt.runs === 36 && Math.abs(opt.best - opt.min) < 1e-9, `최적화 36개 조합 계산, 최적 ${opt ? opt.best.toFixed(1) : '?'} 억원이 최솟값`);
+  check((await page.locator('#panel .eff').count()) === opt.effects && opt.effects === 4 && !/내부망 전압|33kV/.test(await page.locator('#panel').innerText()), '선택지별 영향 4개 변수(내부망 전압·33kV 는 없음)');
   check((await page.locator('#panel svg.scatter circle.pt').count()) === opt.feasible, `산점도 점 ${opt.feasible}개`);
   check((await page.locator('#opt-rank tbody tr').count()) === Math.min(20, opt.feasible), '상위 안 표');
   const sensRows = await page.locator('#opt-sens tbody tr').allInnerTexts();
-  check(sensRows.length >= 6 && sensRows.some((t) => /→/.test(t)) && /전기동 단가/.test(sensRows[0]), `단가 가정 민감도 표 ${sensRows.length}행`);
-  const row33 = sensRows.find((t) => /33kV 설비 할증/.test(t)) || '';
-  check(/내부망 전압 →/.test(row33) && /%/.test(row33), `민감도 표의 33kV 설비 할증 행: ${row33.replace(/\s+/g, ' ').slice(0, 90)}`);
+  check(sensRows.length >= 5 && sensRows.some((t) => /→/.test(t)) && /전기동 단가/.test(sensRows[0]), `단가 가정 민감도 표 ${sensRows.length}행`);
+  check(!sensRows.some((t) => /33kV/.test(t)), '민감도 표에 33kV 설비 할증 행이 없음');
   await page.locator('#panel').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(outDir, '12-optimize.png'), fullPage: true });
   // 2위 안 보기 → 시나리오로 추가
@@ -335,7 +334,7 @@ async function open(width, height, scheme) {
   check(/선택한 안 \(2위\)/.test(await page.locator('#panel').innerText()), '표에서 고른 안을 자세히 보기');
   await page.locator('#opt-best button', { hasText: '시나리오로 추가' }).click();
   await page.waitForTimeout(700);
-  check((await page.locator('.scn-tab').count()) === 5 && /최적화/.test(await page.locator('.scn-tab.on').innerText()), '최적화 결과를 시나리오로 추가');
+  check((await page.locator('.scn-tab').count()) === 4 && /최적화/.test(await page.locator('.scn-tab.on').innerText()), '최적화 결과를 시나리오로 추가');
   // 산점도 위에 올리면 툴팁
   await page.locator('.tab', { hasText: '자동 최적화' }).click();
   await page.locator('#panel svg.scatter').scrollIntoViewIfNeeded();
@@ -456,91 +455,37 @@ async function open(width, height, scheme) {
   await ctx.close();
 }
 
-// 1-d) 33kV 내부망: 전압 전환, 표기, 전압 비교, 최적화의 전압 선택지
+// 1-d) 내부망은 22.9kV 하나: 전압을 고르는 칸·비교 문단·33kV 계열이 화면에 없다
 {
   const { ctx, page } = await open(1500, 1000, 'light');
   const at = (fn) => page.evaluate(fn);
-  const snap = () =>
-    at(() => {
-      const r = window.__pv.result;
-      const p = window.__pv.state.scenarios.find((s) => s.id === window.__pv.state.activeId).params;
-      return { kv: r.mvKv, fam: r.params.cables.mv.family, stored: p.cables.mv.family, cap: p.mv.feederMaxMva, feeders: r.feeders.length, mvCost: r.stat.mv.cost, station: r.cost.station, premium: r.cost.stationPremium, total: r.cost.total, pct: r.params.econ.equip33Pct, errors: r.warnings.filter((w) => w.level === 'error').length };
-    });
-  const a = await snap();
-  await page.waitForFunction(() => /33kV 로 바꾸면/.test(document.querySelector('#mv-volt-note').textContent), null, { timeout: 15000 });
-  const noteA = await page.locator('#mv-volt-note').innerText();
-  await page.locator('#f-mv-voltageKv .seg-b', { hasText: '33kV' }).click();
-  await page.waitForTimeout(700);
-  const b = await snap();
-  check(a.kv === 22.9 && b.kv === 33 && b.fam === 'mv33-cu' && b.stored === 'mv33-cu' && Math.abs(b.cap - 21.6) < 1e-9, `33kV 로 전환 → 케이블 ${b.fam}, 피더 한도 ${a.cap} → ${b.cap} MVA`);
-  check(b.feeders < a.feeders && b.mvCost < a.mvCost && b.premium > 0 && Math.abs(b.station - a.station - b.premium) < 1 && b.errors === 0, `피더 ${a.feeders} → ${b.feeders}회선, 내부망 케이블 ${(a.mvCost / 1e8).toFixed(1)} → ${(b.mvCost / 1e8).toFixed(1)} 억원, 설비 할증 ${(b.premium / 1e8).toFixed(1)} 억원`);
-  const texts = await at(() => ({ sec: document.querySelector('#sec-station .sec-title').textContent, kpi: document.querySelector('#kpis').textContent, chips: document.querySelector('#map-tools').textContent, amps: document.querySelector('#sec-mv').textContent }));
-  check(/33kV 수배전반/.test(texts.sec) && /33kV/.test(texts.kpi) && !/22\.9kV/.test(texts.kpi) && /33kV/.test(texts.chips), '입력 패널·핵심 수치·표시 단추(범례를 겸함)가 33kV 로 바뀜');
-  check(/21\.6 MVA = 378 A/.test(texts.amps), '피더 한도를 전류로 함께 표시 (21.6 MVA = 378 A)');
-  // 전압 비교: 다른 전압으로 바꿨을 때의 총비용 차이가 실제 계산과 같다
-  await page.waitForFunction(() => /22\.9kV 로 바꾸면/.test(document.querySelector('#mv-volt-note').textContent), null, { timeout: 15000 });
-  const noteB = await page.locator('#mv-volt-note').innerText();
-  const eokOf = (t) => Number((/총비용\s*([\d.,]+)\s*억원/.exec(t) || [])[1].replace(/,/g, ''));
-  check(Math.abs(eokOf(noteA) - b.total / 1e8) < 0.06 && Math.abs(eokOf(noteB) - a.total / 1e8) < 0.06, `전압 비교의 총비용이 실제 전환 결과와 일치 (33kV ${eokOf(noteA)} · 22.9kV ${eokOf(noteB)} 억원)`);
-  const even = Number((/할증이\s*([\d.]+)%\s*아래면/.exec(noteB) || [])[1]);
-  // 손익분기 할증: 그 값으로 바꾸면 두 전압의 총비용이 같아진다
-  const base33 = b.station - b.premium;
-  const evenCalc = ((a.total - (b.total - b.premium)) / base33) * 100;
-  check(Number.isFinite(even) && Math.abs(even - evenCalc) < 0.06 && even > 0, `손익분기 설비 할증 ${even}% (계산 ${evenCalc.toFixed(2)}%, 지금 가정 ${b.pct}%)`);
-  await page.locator('#sec-mv').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(outDir, '16-33kv.png') });
-  await page.locator('#sec-mv').screenshot({ path: join(outDir, '16-33kv-form.png') });
-  // 물량표·케이블 DB·단선도
-  await page.locator('.tab', { hasText: '물량표' }).click();
-  await page.waitForTimeout(200);
-  const boq = await page.locator('#panel').innerText();
-  check(/18\/30\(36\)kV XLPE 1C \(동\)/.test(boq) && /33kV/.test(boq), '물량표에 33kV 케이블 계열');
-  await page.locator('.tab', { hasText: '수배전반 · 피더' }).click();
-  await page.waitForTimeout(200);
-  check(/33kV 단선 구성도/.test(await page.locator('#panel').innerText()) && /33 kV 모선/.test(await page.locator('#panel svg.sld').innerHTML()), '단선 구성도가 33kV 모선으로');
-  await page.locator('.tab', { hasText: '케이블 DB' }).click();
-  await page.waitForTimeout(200);
-  const db = await page.locator('#panel').innerText();
-  check(/IEC 60502-2/.test(db) && /주요 외/.test(db) && (await page.locator('#price-mv33-al-630').count()) === 1, '케이블 DB 에 33kV 계열 표');
-  // 케이블 종류 선택지는 그 전압 등급의 계열만
+  await page.locator('#sec-mv > summary').click().catch(() => {});
+  check((await page.locator('#f-mv-voltageKv').count()) === 0 && (await page.locator('#mv-volt-note').count()) === 0, '내부망 전압을 고르는 칸과 전압 비교 문단이 없음');
+  const kv = await at(() => ({ kv: window.__pv.result.mvKv, name: window.__pv.result.mvName, fam: window.__pv.result.params.cables.mv.family }));
+  check(kv.kv === 22.9 && kv.name === '22.9kV' && kv.fam === 'mv-cu', `내부망 ${kv.name} · ${kv.fam}`);
   await page.locator('#sec-cables > summary').click();
+  await page.waitForTimeout(200);
   const famOpts = await page.locator('#f-cables-mv-family option').allInnerTexts();
-  check(famOpts.length === 2 && famOpts.every((t) => /18\/30/.test(t)), `33kV 에서는 18/30kV 계열만 고를 수 있음 (${famOpts.length}종)`);
-  await page.selectOption('#f-cables-mv-family', 'mv33-al');
-  await page.waitForTimeout(500);
-  check((await at(() => window.__pv.result.boq.filter((x) => x.cat === 'mv').every((x) => x.family === 'mv33-al'))) === true, '33kV 알루미늄으로 변경 반영');
-  await page.selectOption('#f-cables-mv-family', 'mv33-cu');
-  await page.waitForTimeout(500);
-  // 되돌리기
-  await page.locator('#f-mv-voltageKv .seg-b', { hasText: '22.9kV' }).click();
-  await page.waitForTimeout(700);
-  const c = await snap();
-  check(c.kv === 22.9 && c.fam === 'mv-cu' && Math.abs(c.cap - 15) < 1e-9 && Math.abs(c.total - a.total) < 1, '22.9kV 로 되돌리면 처음 결과와 같음');
-  // 예시 D 는 A 에서 전압만 바꾼 것
-  await page.locator('.scn-name', { hasText: '33kV' }).click();
-  await page.waitForTimeout(600);
-  const d = await snap();
-  check(d.kv === 33 && Math.abs(d.total - b.total) < 1, `예시 D(33kV) 총비용 ${(d.total / 1e8).toFixed(1)} 억원 = 예시 A 에서 전압만 바꾼 결과`);
-  // 시나리오 비교표에 전압과 할증 행
+  check(famOpts.length === 2 && famOpts.every((t) => /22\.9kV/.test(t)), `내부망 케이블 계열은 22.9kV 두 가지 (${famOpts.join(' / ')})`);
+  await page.locator('.tab', { hasText: '케이블 DB' }).click();
+  await page.waitForTimeout(300);
+  const db = await page.locator('#panel').innerText();
+  check(!/33kV|18\/30|주요 외/.test(db) && (await page.locator('[id^="price-mv33-"]').count()) === 0, '케이블 DB 에 33kV 계열 표가 없음');
   await page.locator('.tab', { hasText: '시나리오 비교' }).click();
-  await page.waitForFunction(() => document.querySelectorAll('#panel .minimap canvas').length === 4, null, { timeout: 20000 });
-  const cmp = await page.locator('#panel table.cmp').innerText();
-  check(/내부망 전압/.test(cmp) && /33kV 설비 할증/.test(cmp) && /22\.9/.test(cmp) && /33\.0/.test(cmp), '비교표에 내부망 전압·33kV 할증 행');
-  await page.locator('#panel').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(outDir, '17-33kv-compare.png'), fullPage: true });
-  // 스윕: 전압별로 나눠 보기
+  await page.waitForTimeout(1200);
+  const cmp = await page.locator('#panel').innerText();
+  check(!/33kV/.test(cmp) && /내부망 \(22\.9kV\)/.test(cmp), '비교표에 33kV 할증 행이 없음');
   await page.locator('.tab', { hasText: '스윕 분석' }).click();
-  await page.selectOption('#sweep-axis', 'stations');
-  await page.selectOption('#sweep-series', 'voltage');
-  await page.fill('#sweep-values', '12, 20');
-  await page.click('#sweep-run');
-  await page.waitForFunction(() => document.querySelectorAll('#panel table tbody tr').length === 4, null, { timeout: 60000 });
-  const swTitles = await page.locator('#panel .chart-panel').allInnerTexts();
-  check(swTitles.length === 2 && /22\.9kV/.test(swTitles[0]) && /33kV/.test(swTitles[1]), '스윕을 내부망 전압별로 나눠 보기');
+  await page.waitForTimeout(300);
+  const sw = await at(() => ({ axis: Array.from(document.querySelectorAll('#sweep-axis option')).map((o) => o.textContent), series: Array.from(document.querySelectorAll('#sweep-series option')).map((o) => o.textContent) }));
+  check(!sw.axis.concat(sw.series).some((t) => /33kV|내부망 전압/.test(t)), '스윕의 변수·나눠 보기에 내부망 전압·33kV 할증이 없음');
+  await page.locator('.tab', { hasText: '계산 가정' }).click();
+  await page.waitForTimeout(300);
+  check(!/33kV|36kV/.test(await page.locator('body').innerText()), '화면 어디에도 33kV 문구가 없음(계산 방법 포함)');
   await ctx.close();
 }
 
-// 1-e) 33kV 가 생기기 전에 저장한 목록: 33kV 예시가 한 번만 덧붙고, 지우면 다시 생기지 않는다
+// 1-e) 33kV 가 있던 때 저장한 목록: 33kV 예시와 전압만 바꿔 견주던 안은 빠지고, 33kV 로 검토하던 안은 22.9kV 로 옮겨진다
 {
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 900 } });
   const page = await ctx.newPage();
@@ -548,45 +493,58 @@ async function open(width, height, scheme) {
   await page.addInitScript(() => {
     if (sessionStorage.getItem('pv-test-seeded')) return;
     sessionStorage.setItem('pv-test-seeded', '1');
-    localStorage.setItem('pv-cable-planner:v2', JSON.stringify({ scenarios: [{ id: 'old1', params: { v: 3, name: '내 검토안', station: { count: 16 }, mv: { voltageKv: 22.9, feederMaxMva: 12 }, cables: { mv: { family: 'mv-al' } } } }], activeId: 'old1', opt: { objective: 'total', stations: '12, 16', maxMva: 8.7, sel: { placement: ['roadside'], collector: [], mvFamily: ['mv-cu', 'mv-al'], topology: [], sizing: [] } }, layers: { zones: true, dc: true, labels: false } }));
+    const mv33 = { voltageKv: 33, feederMaxMva: 21.6 };
+    const cab33 = { mv: { family: 'mv33-cu', size: 300, minSize: 50 } };
+    localStorage.setItem(
+      'pv-cable-planner:v2',
+      JSON.stringify({
+        seedRev: 2,
+        scenarios: [
+          { id: 'old1', params: { v: 3, name: '내 검토안', station: { count: 16 }, mv: { voltageKv: 22.9, feederMaxMva: 12 }, cables: { mv: { family: 'mv-al' } } } },
+          { id: 'a', params: { v: 3, name: '예시 A · 도로변 인버터' } },
+          { id: 'd', params: { v: 3, name: '예시 D · 33kV 내부망', station: { count: 9 }, mv: mv33, cables: cab33, econ: { equip33Pct: 15, install: { mvTerm33: 420000 } } } },
+          { id: 'dup', params: { v: 3, name: 'A 를 33kV 로', mv: mv33, cables: cab33 } },
+          { id: 'mine', params: { v: 3, name: '33kV 로 본 안', station: { count: 12 }, mv: mv33, cables: { mv: { family: 'mv33-al', size: 240, minSize: 50 } } } },
+        ],
+        activeId: 'd',
+        sweep: { axis: 'equip33', series: 'voltage', view: 'cost', values: {} },
+        opt: { objective: 'total', stations: '12, 16', maxMva: 8.7, sel: { placement: ['roadside'], collector: [], voltage: [22.9, 33], mvFamily: ['mv-cu', 'mv-al'], topology: [], sizing: [] } },
+        layers: { zones: true, dc: true, labels: false },
+      }),
+    );
   });
   await page.goto(url);
   await page.waitForSelector('.kpi');
   await page.waitForTimeout(500);
-  const names = await page.locator('.scn-tab').allInnerTexts();
-  const kept = await page.evaluate(() => {
-    const r = window.__pv.result;
-    return { n: r.params.station.count, cap: r.params.mv.feederMaxMva, fam: r.params.cables.mv.family, kv: r.mvKv, sel: window.__pv.state.opt.sel.voltage };
+  const names = (await page.locator('.scn-name').allInnerTexts()).map((t) => t.trim());
+  check(names.length === 3 && names[0] === '내 검토안' && names[1] === '예시 A · 도로변 인버터' && names[2] === '33kV 로 본 안 (22.9kV 로 옮김)', `예전 33kV 예시와 전압만 바꿔 견주던 안은 빠지고, 33kV 로 보던 안은 이름에 표시 (${names.join(' / ')})`);
+  const st = await page.evaluate(() => {
+    const S = window.__pv.state;
+    const by = (id) => S.scenarios.find((s) => s.id === id).params;
+    return { active: S.activeId, kept: by('old1'), mine: by('mine'), all: S.scenarios.every((s) => s.params.mv.voltageKv === 22.9 && /^mv-(cu|al)$/.test(s.params.cables.mv.family)), sel: 'voltage' in S.opt.sel, sweep: S.sweep, kv: window.__pv.result.mvKv };
   });
-  check(names.length === 2 && /내 검토안/.test(names[0]) && /33kV/.test(names[1]), `예전 저장 목록에 33kV 예시가 덧붙음 (${names.map((t) => t.split('\n')[0]).join(' / ')})`);
-  check(kept.n === 16 && kept.cap === 12 && kept.fam === 'mv-al' && kept.kv === 22.9, '저장돼 있던 시나리오의 값은 그대로');
-  check(Array.isArray(kept.sel) && kept.sel.length === 2, '최적화 선택지에 내부망 전압이 기본으로 들어감');
+  check(st.kept.station.count === 16 && st.kept.mv.feederMaxMva === 12 && st.kept.cables.mv.family === 'mv-al', '22.9kV 로 저장돼 있던 시나리오의 값은 그대로');
+  check(st.all && st.kv === 22.9 && st.mine.mv.feederMaxMva === 15 && st.mine.cables.mv.family === 'mv-al' && st.mine.cables.mv.size === 240 && st.mine.cables.mv.minSize === 95 && st.mine.station.count === 12, `33kV 로 보던 안은 22.9kV 로: 피더 한도 21.6 → ${st.mine.mv.feederMaxMva} MVA, 케이블 ${st.mine.cables.mv.family} ${st.mine.cables.mv.size}㎟`);
+  check(st.active !== 'd' && st.sel === false && st.sweep.axis !== 'equip33' && st.sweep.series !== 'voltage', '없어진 선택(전압 선택지, 33kV 할증 스윕)은 저장본에서 걸러짐');
   // 구역 색을 기본으로 켜 두던 때의 저장본: 구역 색만 한 번 끄고, 다른 표시 설정은 그대로 둔다
   const lay0 = await page.evaluate(() => ({ ...window.__pv.state.layers }));
   check(lay0.zones === false && lay0.labels === false && lay0.dc === true, '예전 저장본의 구역 색은 한 번만 끄고 다른 표시 설정은 그대로');
   // 다시 켜면 그 뒤로는 켠 대로 남는다
   await page.locator('#map-tools .chip', { hasText: '구역 색' }).click();
-  await page.waitForTimeout(700);
+  // 저장은 조금 뒤에 한꺼번에 하므로, 저장된 것을 보고 나서 새로 고친다
+  await page
+    .waitForFunction(() => {
+      const d = JSON.parse(localStorage.getItem('pv-cable-planner:v2') || '{}');
+      return d.uiRev === 2 && !!d.layers && d.layers.zones === true;
+    }, null, { timeout: 15000 })
+    .catch(() => {});
   await page.reload();
   await page.waitForSelector('.kpi');
   await page.waitForTimeout(400);
   const lay1 = await page.evaluate(() => ({ zones: window.__pv.state.layers.zones, rev: JSON.parse(localStorage.getItem('pv-cable-planner:v2')).uiRev }));
   check(lay1.zones === true && lay1.rev === 2, '구역 색을 다시 켜면 새로 고쳐도 켠 대로 남음');
-  await page.locator('.scn-name', { hasText: '33kV' }).click();
-  await page.waitForTimeout(500);
-  // 삭제는 3.5초 안에 두 번 눌러야 한다. 기계가 바빠 그 시간을 넘기면 한 번 더 시도한다.
-  for (let attempt = 0; attempt < 3 && (await page.locator('.scn-tab').count()) > 1; attempt++) {
-    await page.locator('.scn-act', { hasText: '삭제' }).click();
-    await page.locator('.scn-act', { hasText: '삭제 확인' }).click();
-    await page.waitForTimeout(700);
-  }
-  const afterDelete = await page.locator('.scn-tab').allInnerTexts();
-  check(afterDelete.length === 1 && /내 검토안/.test(afterDelete[0]), `33kV 예시 삭제 (남은 시나리오: ${afterDelete.map((t) => t.split('\n')[0]).join(' / ')})`);
-  await page.reload();
-  await page.waitForSelector('.kpi');
-  await page.waitForTimeout(400);
-  const afterReload = await page.evaluate(() => ({ tabs: Array.from(document.querySelectorAll('.scn-name')).map((b) => b.textContent), stored: JSON.parse(localStorage.getItem('pv-cable-planner:v2') || '{}') }));
-  check(afterReload.tabs.length === 1, `지운 33kV 예시는 새로 고쳐도 다시 생기지 않음 (화면 ${afterReload.tabs.join(' / ')} · 저장 ${(afterReload.stored.scenarios || []).map((x) => x.params.name).join(' / ')} · seedRev ${afterReload.stored.seedRev})`);
+  const afterReload = await page.evaluate(() => ({ tabs: Array.from(document.querySelectorAll('.scn-name')).map((b) => b.textContent.trim()), stored: JSON.parse(localStorage.getItem('pv-cable-planner:v2') || '{}') }));
+  check(afterReload.tabs.length === 3 && afterReload.tabs[2] === '33kV 로 본 안 (22.9kV 로 옮김)' && afterReload.stored.seedRev === 3 && !/mv33|equip33Pct|mvTerm33|"voltageKv":33/.test(JSON.stringify(afterReload.stored)), `옮긴 뒤 다시 저장한 것에는 33kV 흔적이 없고, 새로 고쳐도 이름이 또 붙지 않음 (${afterReload.tabs.join(' / ')})`);
   await ctx.close();
 }
 

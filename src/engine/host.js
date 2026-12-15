@@ -3,7 +3,7 @@
 //  - 주는 것: 계산 결과를 견적 항목으로 옮기기 좋게 정리한 물량 요약
 // 화면이나 통신 방식과는 무관한 순수 함수만 둔다.
 
-import { CABLE_CATEGORIES, CABLE_FAMILIES, familyOf, mvClassOf, mvName } from './cables.js';
+import { CABLE_CATEGORIES, CABLE_FAMILIES, familyOf, mvName } from './cables.js';
 import { clone } from './defaults.js';
 import { tableDims } from './layout.js';
 
@@ -255,7 +255,6 @@ export function hostCatalog() {
     use: f.use.slice(),
     short: f.short,
     material: f.material,
-    kvClass: f.kvClass || null,
     sizes: f.sizes.map((z) => z.s),
   }));
 }
@@ -297,7 +296,6 @@ export function hostExport(r) {
     };
   });
   const kvaSum = r.stations.reduce((s, S) => s + S.kva, 0);
-  const hv = mvClassOf(p.mv.voltageKv).id === '33';
   const d = r.dims;
   const sl = r.site.parcels ? r.site.stripLen : null; // 필지 사이 틈의 종류별 길이
   const sp = r.site.parcels ? r.site.parcel : null;
@@ -306,13 +304,9 @@ export function hostExport(r) {
     name: p.name,
     mv: {
       kv: p.mv.voltageKv,
-      cls: mvClassOf(p.mv.voltageKv).id,
       name: mvName(p.mv.voltageKv),
       topology: p.mv.topology,
       feederMaxMva: p.mv.feederMaxMva,
-      // 33kV 내부망일 때 22.9kV 설비 단가에 얹는 할증(%): 스테이션·배전반, 종단접속. 22.9kV 면 0
-      equipPct: hv ? Number(p.econ.equip33Pct) || 0 : 0,
-      termPct: hv && ins.mvTerm > 0 ? Math.max(0, Math.round((ins.mvTerm33 / ins.mvTerm - 1) * 1000) / 10) : 0,
     },
     // 배치가 차지하는 땅. arrayM2 는 어레이(구조물 길이 × 행 간격), areaM2 는 도로·이격을 더한 부지
     site: {

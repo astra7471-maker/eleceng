@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { CABLE_CATEGORIES, CABLE_FAMILIES, priceBookEntry, unitPrice } from '../src/engine/cables.js';
-import { DEFAULT_PARAMS, clone, normalizeParams, setMvVoltage } from '../src/engine/defaults.js';
+import { DEFAULT_PARAMS, clone, normalizeParams } from '../src/engine/defaults.js';
 import { evaluate, summarize } from '../src/engine/evaluate.js';
 import { recost } from '../src/engine/optimize.js';
 import { HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, applyHostDesign, applyHostPrices, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, pitchForGcr } from '../src/engine/host.js';
@@ -139,7 +139,8 @@ test('물량 내보내기: 견적 항목으로 옮길 길이·개수가 계산 �
   assert.ok(Math.abs(x.trench.totalM - s.kmTrench * 1000) < 1e-6);
   assert.ok(Math.abs(x.station.kvaSum - r.stations.reduce((a, S) => a + S.kva, 0)) < 1e-6);
   assert.equal(x.mv.kv, 22.9);
-  assert.equal(x.mv.cls, '22.9');
+  assert.equal(x.mv.name, '22.9kV');
+  assert.ok(!('cls' in x.mv) && !('equipPct' in x.mv) && !('termPct' in x.mv)); // 내부망은 22.9kV 하나라 전압 등급·할증을 내보내지 않는다
   // 케이블: 단심 길이 합이 전체 연장과 같고, 조 길이 × 도체 수 = 단심 길이
   const sum = x.cables.reduce((a, c) => a + c.conductorM, 0);
   assert.ok(Math.abs(sum - r.totals.cableLen) < 1e-6);
@@ -168,12 +169,13 @@ test('물량 내보내기: 견적 항목으로 옮길 길이·개수가 계산 �
   assert.ok(xc.cables.some((k) => k.cat === 'dcMain'));
   assert.ok(!xc.cables.some((k) => k.cat === 'lv'));
 
-  // 33kV 내부망이면 전압 등급이 따라간다
+  // 예전에 33kV 로 저장해 둔 안도 22.9kV 로 계산해 내보낸다
   const h = clone(p);
-  setMvVoltage(h, 33);
+  h.mv.voltageKv = 33;
+  h.cables.mv.family = 'mv33-cu';
   const xh = hostExport(evaluate(h));
-  assert.equal(xh.mv.cls, '33');
-  assert.ok(xh.cables.filter((k) => k.cat === 'mv').every((k) => /^mv33-/.test(k.family)));
+  assert.equal(xh.mv.kv, 22.9);
+  assert.ok(xh.cables.filter((k) => k.cat === 'mv').length > 0 && xh.cables.filter((k) => k.cat === 'mv').every((k) => k.family === 'mv-cu'));
 });
 
 test('지면피복률: 견적기의 GCR 에서 행 간격이 정해지고, 어레이가 차지하는 땅이 견적기 식과 맞는다', () => {
@@ -428,24 +430,6 @@ test('인버터 대수: 견적기가 정한 대수 그대로 묶고, 교류 용�
   assert.equal(normalizeParams({}).inverter.count, 0);
 });
 
-test('33kV 내부망: 설비 할증률을 함께 내보낸다(22.9kV 면 0)', () => {
-  const p = clone(DEFAULT_PARAMS);
-  applyHostDesign(p, HOST, { seedStations: true });
-  const x = hostExport(evaluate(p));
-  assert.equal(x.mv.equipPct, 0);
-  assert.equal(x.mv.termPct, 0);
-  const h = clone(p);
-  setMvVoltage(h, 33);
-  const xh = hostExport(evaluate(h));
-  assert.equal(xh.mv.equipPct, DEFAULT_PARAMS.econ.equip33Pct);
-  assert.equal(xh.mv.termPct, 20);
-  h.econ.equip33Pct = 22;
-  h.econ.install.mvTerm33 = h.econ.install.mvTerm;
-  const xh2 = hostExport(evaluate(h));
-  assert.equal(xh2.mv.equipPct, 22);
-  assert.equal(xh2.mv.termPct, 0);
-});
-
 test('케이블 목록: 견적기가 단가를 매길 계열과 굵기를 모두 알려 준다', () => {
   const cat = hostCatalog();
   assert.deepEqual(cat.map((f) => f.id).sort(), Object.keys(CABLE_FAMILIES).sort());
@@ -453,7 +437,7 @@ test('케이블 목록: 견적기가 단가를 매길 계열과 굵기를 모두
     assert.ok(f.sizes.length >= 2 && f.sizes.every((s) => s > 0), f.id);
     assert.ok(f.material === 'Cu' || f.material === 'Al');
   }
-  assert.equal(cat.find((f) => f.id === 'mv33-al').kvClass, '33');
+  assert.ok(!cat.some((f) => /^mv33-/.test(f.id)) && cat.every((f) => !('kvClass' in f)));
 });
 
 test('견적기가 고른 모듈·인버터의 전기 사양: 준 값은 그대로 쓰고, 안 준 값은 전처럼 어림한다', () => {

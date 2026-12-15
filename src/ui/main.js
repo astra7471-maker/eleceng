@@ -1,6 +1,6 @@
 // 화면 조립과 상태 관리
 
-import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, familyOf, getPath, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, migrateParams, mvClassOf, mvName, normalizeParams, optimizeDesign, parcelMode, runSweep, sensitivity, setMvVoltage, setPath, summarize } from '../engine/index.js';
+import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, familyOf, getPath, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, migrateParams, normalizeParams, optimizeDesign, parcelMode, runSweep, sensitivity, setPath, summarize } from '../engine/index.js';
 import { connectHost, isEmbedded } from './embed.js';
 import { toDxf } from './exporters.js';
 import { parseBoundary } from './geoimport.js';
@@ -30,20 +30,22 @@ const TABS = [
 let uidSeq = 0;
 const uid = () => `s${Date.now().toString(36)}${(uidSeq++).toString(36)}`;
 
-const SEED_REV = 2; // 예시 묶음의 판. 2: 33kV 내부망 예시 추가
+const SEED_REV = 3; // 예시 묶음의 판. 2: 33kV 내부망 예시 추가, 3: 그 예시를 없앰(내부망은 22.9kV 만 다룬다)
 const UI_REV = 2; // 화면 기본값의 판. 2: 배선도의 구역 색을 끈 채로 시작(고른 수배전반의 구역만 칠한다)
-const SEED_33 = '예시 D · 33kV 내부망';
+// 내부망 전압을 22.9kV 가 아닌 값(예전의 33kV 등)으로 저장한 안은 22.9kV 로 옮겨지므로 이름 끝에 붙여 알린다
+const MOVED_229 = ' (22.9kV 로 옮김)';
+const OLD_SEED_33 = /^(예시|배선안) D · 33kV 내부망$/; // 예전 예시 묶음에 있던, 예시 A 에서 전압만 33kV 로 바꾼 안의 이름
+const movedTo229 = (raw) => Number(raw && raw.mv && raw.mv.voltageKv) > 0 && Math.abs(Number(raw.mv.voltageKv) - DEFAULT_PARAMS.mv.voltageKv) > 1e-9;
 
 function seedScenarios(prefix = '예시') {
-  const mk = (name, patch, kv) => {
+  const mk = (name, patch) => {
     const p = clone(DEFAULT_PARAMS);
     p.name = name.replace(/^예시/, prefix);
     for (const [k, v] of Object.entries(patch)) setPath(p, k, v);
-    if (kv) setMvVoltage(p, kv);
     return { id: uid(), params: p };
   };
-  // 처음 열었을 때 비교할 거리가 보이도록 넣어 두는 예시 안. D 는 A 에서 내부망 전압만 33kV 로 바꾼 것
-  return [mk('예시 A · 도로변 인버터', {}), mk('예시 B · 어레이 내부 인버터', { 'inverter.placement': 'center' }), mk('예시 C · 인버터 위치 비용 최적', { 'inverter.placement': 'auto' }), mk(SEED_33, {}, 33)];
+  // 처음 열었을 때 비교할 거리가 보이도록 넣어 두는 예시 안
+  return [mk('예시 A · 도로변 인버터', {}), mk('예시 B · 어레이 내부 인버터', { 'inverter.placement': 'center' }), mk('예시 C · 인버터 위치 비용 최적', { 'inverter.placement': 'auto' })];
 }
 
 const state = {
@@ -58,7 +60,7 @@ const state = {
     objective: 'total',
     stations: '10, 12, 14, 16, 20, 25, 32',
     maxMva: 8.7,
-    sel: { placement: ['center', 'roadside', 'auto'], collector: ['lv-al', 'lv-cu'], voltage: [22.9, 33], mvFamily: ['mv-cu', 'mv-al'], topology: [], sizing: [] },
+    sel: { placement: ['center', 'roadside', 'auto'], collector: ['lv-al', 'lv-cu'], mvFamily: ['mv-cu', 'mv-al'], topology: [], sizing: [] },
   },
   sel: null,
 };
@@ -77,23 +79,30 @@ function restore(d, cur) {
   if (d && Array.isArray(d.scenarios) && d.scenarios.length) {
     // 손대지 않은 예시는 새 기본값으로 올리고, 고친 시나리오는 저장했을 때의 계산 기준을 유지한다
     const seedText = new Map(seedScenarios().map((sc) => [sc.params.name, JSON.stringify(sc.params)]));
+    const moved = new Set(); // 22.9kV 로 옮겨진 안
     state.scenarios = d.scenarios
       .filter((s) => s && s.params)
+      // 예전 예시 묶음의 33kV 안은 22.9kV 로 옮겨 둘 까닭이 없으므로 뺀다(이름을 바꿔 둔 안은 남긴다)
+      .filter((s) => !(movedTo229(s.params) && OLD_SEED_33.test(String(s.params.name || ''))))
       .map((s) => {
         const asNew = normalizeParams({ ...s.params, v: PARAMS_VERSION });
         const untouched = cur && seedText.get(asNew.name) === JSON.stringify(asNew);
-        return { id: String(s.id || uid()), params: untouched ? asNew : stripNormalized(s.params) };
+        const sc = { id: String(s.id || uid()), params: untouched ? asNew : stripNormalized(s.params) };
+        if (movedTo229(s.params)) moved.add(sc);
+        return sc;
       });
+    if (moved.size) {
+      // 옮기고 나니 목록의 다른 안과 똑같아진 안도 뺀다(전압만 바꿔 견주던 안)
+      const body = (sc) => JSON.stringify({ ...sc.params, name: '' });
+      const kept = new Set(state.scenarios.filter((sc) => !moved.has(sc)).map(body));
+      state.scenarios = state.scenarios.filter((sc) => !moved.has(sc) || !kept.has(body(sc)));
+    }
     if (!cur) {
       // 이전 버전에서 저장한 시나리오: 그때의 계산 기준(전체 저감계수, 트렌치 1열)을 유지한 채 가져오고,
       // 새 기준으로 계산하는 예시를 앞에 둔다.
       for (const sc of state.scenarios) if (!/\(이전 기준\)$/.test(sc.params.name)) sc.params.name = `${sc.params.name} (이전 기준)`.slice(0, 60);
       state.scenarios = seedScenarios().concat(state.scenarios);
       d.activeId = state.scenarios[0].id;
-    } else if ((Number(d.seedRev) || 1) < SEED_REV && !state.scenarios.some((sc) => mvClassOf(sc.params.mv.voltageKv).id === '33')) {
-      // 33kV 내부망이 생기기 전에 저장한 목록이면, 비교해 볼 33kV 예시를 한 번만 덧붙인다
-      const extra = seedScenarios().find((sc) => sc.params.name === SEED_33);
-      if (extra) state.scenarios.push(extra);
     }
     state.activeId = d.activeId;
     if (TABS.some((t) => t[0] === d.tab)) state.tab = d.tab;
@@ -102,8 +111,12 @@ function restore(d, cur) {
     if ((Number(d.uiRev) || 1) < UI_REV) state.layers.zones = false;
     Object.assign(state.open, d.open || {});
     if (d.sweep) Object.assign(state.sweep, d.sweep, { values: { ...(d.sweep.values || {}) } });
+    // 없어진 변수(내부망 전압, 33kV 설비 할증)를 고른 채 저장했으면 처음 것으로 되돌린다
+    if (!SWEEP_AXES.some((a) => a.id === state.sweep.axis)) state.sweep.axis = SWEEP_AXES[0].id;
+    if (!SWEEP_SERIES.some((a) => a.id === state.sweep.series)) state.sweep.series = SWEEP_SERIES[0].id;
     if (d.compareView) state.compareView = d.compareView;
     if (d.opt) Object.assign(state.opt, d.opt, { sel: { ...state.opt.sel, ...(d.opt.sel || {}) } });
+    delete state.opt.sel.voltage; // 내부망 전압은 이제 고르는 값이 아니다
   }
 }
 
@@ -151,6 +164,7 @@ const snapshot = () => ({ seedRev: SEED_REV, uiRev: UI_REV, scenarios: state.sce
 function stripNormalized(params) {
   const p = normalizeParams(migrateParams(params));
   p.name = typeof params.name === 'string' && params.name.trim() ? params.name.slice(0, 60) : '이름 없는 안';
+  if (movedTo229(params) && !p.name.endsWith(MOVED_229)) p.name = p.name.slice(0, 60 - MOVED_229.length) + MOVED_229;
   return p;
 }
 
@@ -201,7 +215,7 @@ function mount() {
     h(
       'header',
       { class: 'top' },
-      h('div', { class: 'brand' }, h('h1', { text: '태양광 단지 배선 비교기' }), h('p', { class: 'lede', text: '수배전반을 얼마나 나누는지, 내부망을 22.9kV 와 33kV 중 무엇으로 하는지, 인버터를 어디에 두는지, 케이블 종류와 굵기를 어떻게 잡는지에 따라 케이블 물량과 경로가 어떻게 달라지는지 비교합니다. 개념설계용이며 상세설계를 대신하지 않습니다.' })),
+      h('div', { class: 'brand' }, h('h1', { text: '태양광 단지 배선 비교기' }), h('p', { class: 'lede', text: '수배전반을 얼마나 나누는지, 인버터를 어디에 두는지, 케이블 종류와 굵기를 어떻게 잡는지에 따라 케이블 물량과 경로가 어떻게 달라지는지 비교합니다. 개념설계용이며 상세설계를 대신하지 않습니다.' })),
       h('details', { class: 'data', id: 'data-menu' }, h('summary', { text: '저장 · 불러오기' }), el.data),
     ),
     h('div', { class: 'scn-bar' }, el.scn, el.scnActs),
@@ -327,9 +341,7 @@ function addScenarioFrom(params, name) {
 // ── 입력 변경 ─────────────────────────────────────────────────────
 function setParam(path, value) {
   const p = active().params;
-  // 내부망 전압은 피더 한도와 케이블 계열이 함께 따라가야 한다
-  if (path === 'mv.voltageKv') setMvVoltage(p, value);
-  else setPath(p, path, value);
+  setPath(p, path, value);
   if (/^(site|layout|module|table|inverter)\.|^station\.(count|balanceTol)$/.test(path)) p.station.overrides = {};
   const m = /^cables\.(\w+)\.family$/.exec(path);
   if (m) {
@@ -1045,78 +1057,6 @@ function stationOverridesControl() {
   };
 }
 
-/**
- * 지금 시나리오에서 내부망 전압만 바꾼 안을 뒤에서 계산해, 무엇이 얼마나 달라지는지 보여 준다.
- * 22.9kV 와 33kV 의 득실은 케이블·손실 절감과 설비 할증의 차이이므로, 손익분기 할증도 함께 적는다.
- */
-function mvVoltageControl() {
-  const box = h('div', { class: 'f-cmp', id: 'mv-volt-note', role: 'status' });
-  let timer = 0;
-  let alt = null; // { key, summary }
-  const eokSigned = (v) => `${v > 0 ? '+' : v < 0 ? '−' : '±'}${num(Math.abs(eok(v)), 1)}`;
-  const paint = () => {
-    const sc = active();
-    const cur = summaries.get(sc.id);
-    if (!alt || !cur || !cur.summary || alt.key !== cur.key) return;
-    const a = cur.summary; // 지금 전압
-    const b = alt.summary; // 다른 전압
-    const s33 = mvClassOf(a.mvKv).id === '33' ? a : b;
-    const s22 = s33 === a ? b : a;
-    const e = sc.params.econ;
-    const row = (label, x, y, unit = '억원') => {
-      const d = y - x;
-      return h('li', null, h('span', { class: 'k', text: label }), h('span', { class: 'v', text: unit === '억원' ? `${num(eok(x), 1)} → ${num(eok(y), 1)} 억원` : `${num(x)} → ${num(y)} ${unit}` }), unit === '억원' ? h('span', { class: `d${Math.abs(eok(d)) < 0.05 ? '' : d < 0 ? ' dn' : ' up'}`, text: eokSigned(d) }) : h('span', { class: 'd' }));
-    };
-    const dTotal = b.costTotal - a.costTotal;
-    const rows = [row('내부망 케이블', a.costMv, b.costMv)];
-    if (e.install.include || e.includeTrench) rows.push(row('포설·단말·트렌치', a.costInstall + a.costTrench, b.costInstall + b.costTrench));
-    if (e.includeStation) rows.push(row('수배전반 설비', a.costStation, b.costStation));
-    if (e.includeLoss) rows.push(row('손실 현재가치', a.costLossInc, b.costLossInc));
-    rows.push(row('피더', a.nFeeders, b.nFeeders, '회선'));
-    let even = null;
-    if (e.includeStation) {
-      // 할증을 뺀 33kV 안이 22.9kV 안보다 싼 만큼이 33kV 설비에 더 쓸 수 있는 돈이다
-      const base33 = s33.costStation - s33.costStationPremium;
-      const room = s22.costTotal - (s33.costTotal - s33.costStationPremium);
-      const pct = base33 > 0 ? (room / base33) * 100 : NaN;
-      const per = room / Math.max(1, s33.nStations);
-      if (Number.isFinite(pct)) even = pct > 0 ? `33kV 설비 할증이 ${num(pct, 1)}% 아래면(수배전반 1대당 약 ${num(Math.round(per / 1e5) * 10)}만원 이하) 33kV 가 유리합니다. 지금 가정은 ${num(e.equip33Pct, 1)}%.` : '설비 할증이 없어도 22.9kV 가 유리합니다.';
-    }
-    put(
-      box,
-      h('p', { class: 'f-cmp-h' }, h('strong', { text: `${mvName(b.mvKv)} 로 바꾸면 ` }), `총비용 ${num(eok(b.costTotal), 1)} 억원 `, h('span', { class: `d${Math.abs(eok(dTotal)) < 0.05 ? '' : dTotal < 0 ? ' dn' : ' up'}`, text: `(${eokSigned(dTotal)})` })),
-      h('ul', null, rows),
-      even ? h('p', { class: 'f-cmp-n', text: even }) : null,
-      b.errors ? h('p', { class: 'f-cmp-n', text: `${mvName(b.mvKv)} 안에는 굵기를 정하지 못한 회로가 있습니다.` }) : null,
-    );
-  };
-  return {
-    el: box,
-    sync() {
-      const sc = active();
-      const key = JSON.stringify(sc.params);
-      if (alt && alt.key === key) return paint();
-      clearTimeout(timer);
-      if (!box.firstChild) box.textContent = '다른 전압과 비교하는 중…';
-      box.classList.add('stale');
-      timer = setTimeout(() => {
-        const now = active();
-        if (JSON.stringify(now.params) !== key) return;
-        try {
-          const p = clone(now.params);
-          setMvVoltage(p, mvClassOf(p.mv.voltageKv).id === '33' ? 22.9 : 33);
-          alt = { key, summary: summarize(evaluate(p, cache)) };
-          box.classList.remove('stale');
-          paint();
-        } catch {
-          alt = null;
-          box.textContent = '';
-        }
-      }, 260);
-    },
-  };
-}
-
 // ── 저장 · 불러오기 ───────────────────────────────────────────────
 function renderData() {
   const box = h('textarea', { id: 'data-json', rows: '6', spellcheck: 'false', 'aria-label': '시나리오 JSON', placeholder: '내보내기를 누르면 여기에 시나리오가 텍스트로 나옵니다. 다른 곳에서 받은 텍스트를 붙여넣고 불러오기를 눌러도 됩니다.' });
@@ -1300,7 +1240,7 @@ function boot() {
     params: () => active().params,
     result: () => result,
     set: setParam,
-    custom: { siteShape: siteShapeControl, siteHoles: siteHolesControl, parcelSkip: parcelSkipControl, stationOverrides: stationOverridesControl, mvVoltageNote: mvVoltageControl },
+    custom: { siteShape: siteShapeControl, siteHoles: siteHolesControl, parcelSkip: parcelSkipControl, stationOverrides: stationOverridesControl },
     locked: lockedHint,
     isOpen: (id) => !!state.open[id],
     setOpen: (id, open) => {

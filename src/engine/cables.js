@@ -12,7 +12,7 @@ function rows(sizes, cols) {
   return sizes.map((s, i) => {
     const amp = {};
     for (const k of Object.keys(cols)) {
-      if (k === 'r20' || k === 'x' || k === 'std' || k === 'est' || k === 'estAt') continue;
+      if (k === 'r20' || k === 'x' || k === 'std' || k === 'est') continue;
       amp[k] = cols[k][i];
     }
     return {
@@ -20,9 +20,8 @@ function rows(sizes, cols) {
       r20: cols.r20[i],
       x: cols.x ? cols.x[i] : 0,
       amp,
-      std: cols.std ? cols.std.includes(s) : true, // 표준 굵기 여부(22.9kV: 한전 표준, 33kV: 주요 굵기)
+      std: cols.std ? cols.std.includes(s) : true, // 한전 표준 굵기 여부
       est: cols.est ? cols.est.includes(s) : false, // 허용전류가 추정·외삽값인 굵기
-      estAt: cols.estAt || null, // 굵기와 상관없이 값 전체가 추정인 포설 방식 { 방식: true }
     };
   });
 }
@@ -114,7 +113,6 @@ export const CABLE_FAMILIES = {
     label: '22.9kV CNCV-W · FR-CNCO-W 1C (동)',
     short: 'CNCV-W',
     use: ['mv'],
-    kvClass: '22.9',
     material: 'Cu',
     neutralFrac: 1 / 3,
     price: { m: 0.15, a: 6000, b: 25 },
@@ -134,7 +132,6 @@ export const CABLE_FAMILIES = {
     label: '22.9kV TR-CNCE-W/AL 1C (알루미늄)',
     short: 'TR-CNCE-W/AL',
     use: ['mv'],
-    kvClass: '22.9',
     material: 'Al',
     neutralFrac: 1 / 3,
     price: { m: 0.15, a: 6000, b: 25 },
@@ -149,72 +146,6 @@ export const CABLE_FAMILIES = {
       est: [95, 240, 400],
     }),
   },
-  // ── 33kV 내부망: IEC 60502-2 18/30(36)kV ───────────────────────────
-  // 허용전류는 IEC 60502-2 부속서 B 표 B.2·B.3 (지중 20℃, 1.5 K·m/W, 깊이 0.8 m, 차폐 양단 접지,
-  // 관로는 1공 1조 삼각배열)의 값에 같은 부속서의 보정계수(표 B.11 지중 25℃ 0.96, 표 B.14·B.15
-  // 토양 1.0 K·m/W 1.12~1.19)를 곱해 22.9kV 표와 같은 온도·토양 조건으로 옮긴 것이다.
-  // 22.9kV 표는 관로 1공 3조·깊이 1.4 m 기준이므로, 같은 조건으로 견주려고 1공 3조 값
-  // (1공 1조 × 0.9, 추정)을 기본으로 쓴다. 0.9 는 IEC 60287 방식으로 두 조건(1공 1조·0.8 m 와
-  // 1공 3조·1.4 m)을 계산한 비 0.90~0.92 에서 잡았다. 같은 방식으로 22.9kV 표를 계산하면 표보다
-  // 4~6% 낮게 나오므로, 여기 값은 22.9kV 표에 견줘 조금 보수적일 수 있다.
-  // 500·630㎟ 는 표 범위 밖이라 같은 조건으로 낸 제조사 카탈로그 값을 썼다.
-  'mv33-cu': {
-    id: 'mv33-cu',
-    label: '33kV 18/30(36)kV XLPE 1C (동)',
-    short: '18/30kV XLPE',
-    use: ['mv'],
-    kvClass: '33',
-    material: 'Cu',
-    neutralFrac: 0,
-    // 동선 차폐 단면적: IEC 60502-2 표 B.1 (150㎟ 이하 16, 185~300㎟ 25, 400㎟ 이상 35)
-    screen: [
-      [150, 16],
-      [300, 25],
-      [Infinity, 35],
-    ],
-    stdName: '주요 굵기',
-    price: { m: 0.15, a: 8000, b: 32 },
-    installs: { duct: '지중 관로 1공 3조 (환산)', duct1: '지중 관로 1공 1조 (깊이 0.8 m)', direct: '직매 (깊이 0.8 m)' },
-    ref: 'IEC 60502-2 표 B.2 (단심 XLPE 삼각배열, 깊이 0.8 m, 도체 90℃, 차폐 양단 접지)를 지중 25℃·1.0 K·m/W 로 환산',
-    note: '환산계수는 같은 부속서의 지중온도 0.96, 토양 열저항 1.12~1.19. 1공 3조 값은 22.9kV 표의 조건(관로 1공 3조, 깊이 1.4 m)에 맞추려고 1공 1조 값에 0.9 를 곱한 추정이다(IEC 60287 방식으로 두 조건을 계산한 비 0.90~0.92). 같은 방식으로 22.9kV 표를 계산하면 표보다 4~6% 낮게 나오므로 22.9kV 표에 견줘 조금 보수적일 수 있다. 표의 값은 6/10kV 케이블로 계산된 것이다. 500·630㎟ 는 IEC 표 범위 밖이라 같은 조건의 제조사 카탈로그 값이다(제조사에 따라 2~4% 차이). 한전 표준 같은 굵기 체계가 없어 IEC 굵기를 한 단계씩 건너뛴 50·95·150·240·400·630㎟ 를 주요 굵기로 잡았다(22.9kV 의 표준 굵기 60·200·325·600㎟ 에 대응). 차폐는 동선 16·25·35㎟ 로 보았다(22.9kV 케이블처럼 도체의 1/3 인 중성선이 아님). 리액턴스는 제조사 카탈로그의 삼각 밀착 배열 값(50 Hz)을 60 Hz 로 환산했다.',
-    sizes: rows([50, 70, 95, 120, 150, 185, 240, 300, 400, 500, 630], {
-      r20: [0.387, 0.268, 0.193, 0.153, 0.124, 0.0991, 0.0754, 0.0601, 0.047, 0.0366, 0.0283],
-      x: [0.174, 0.163, 0.155, 0.149, 0.145, 0.14, 0.134, 0.131, 0.126, 0.121, 0.116],
-      duct: [180, 220, 265, 301, 335, 378, 440, 496, 556, 595, 668],
-      duct1: [200, 244, 294, 334, 372, 420, 489, 552, 617, 661, 742],
-      direct: [218, 268, 323, 366, 409, 460, 531, 601, 674, 743, 834],
-      std: [50, 95, 150, 240, 400, 630],
-      estAt: { duct: true },
-    }),
-  },
-  'mv33-al': {
-    id: 'mv33-al',
-    label: '33kV 18/30(36)kV XLPE 1C (알루미늄)',
-    short: '18/30kV XLPE/AL',
-    use: ['mv'],
-    kvClass: '33',
-    material: 'Al',
-    neutralFrac: 0,
-    screen: [
-      [150, 16],
-      [300, 25],
-      [Infinity, 35],
-    ],
-    stdName: '주요 굵기',
-    price: { m: 0.15, a: 8000, b: 32 },
-    installs: { duct: '지중 관로 1공 3조 (환산)', duct1: '지중 관로 1공 1조 (깊이 0.8 m)', direct: '직매 (깊이 0.8 m)' },
-    ref: 'IEC 60502-2 표 B.3 (단심 XLPE 삼각배열, 깊이 0.8 m, 도체 90℃, 차폐 양단 접지)를 지중 25℃·1.0 K·m/W 로 환산',
-    note: '환산 방법과 한계는 동 도체 계열과 같다. 500·630㎟ 는 같은 조건의 제조사 카탈로그 값이다.',
-    sizes: rows([50, 70, 95, 120, 150, 185, 240, 300, 400, 500, 630], {
-      r20: [0.641, 0.443, 0.32, 0.253, 0.206, 0.164, 0.125, 0.1, 0.0778, 0.0605, 0.0469],
-      x: [0.174, 0.163, 0.155, 0.149, 0.145, 0.14, 0.134, 0.131, 0.126, 0.121, 0.116],
-      duct: [139, 170, 205, 234, 261, 296, 346, 391, 444, 496, 546],
-      duct1: [155, 189, 228, 260, 290, 329, 384, 434, 494, 552, 606],
-      direct: [169, 209, 250, 285, 318, 359, 416, 473, 537, 605, 685],
-      std: [50, 95, 150, 240, 400, 630],
-      estAt: { duct: true },
-    }),
-  },
 };
 
 export const CABLE_CATEGORIES = {
@@ -224,34 +155,22 @@ export const CABLE_CATEGORIES = {
   mv: { label: '내부망', short: 'MV', conductors: 3 }, // 화면에는 mvName() 으로 실제 전압을 붙여 쓴다
 };
 
-/**
- * 내부망(집전선로) 전압 등급. 등급마다 쓰는 케이블 계열과 기기 절연 등급이 다르다.
- *  - 22.9kV: 국내 배전 표준(25.8kV급 기기, 동심중성선 케이블)
- *  - 33kV  : 36kV급 기기, IEC 60502-2 18/30(36)kV 케이블. 국내 표준 전압이 아니라 설비가 더 비싸다.
- */
-export const MV_CLASSES = [
-  { id: '22.9', kv: 22.9, label: '22.9kV', um: 25.8, cable: '22.9kV 동심중성선 케이블 (CNCV-W 계열)' },
-  { id: '33', kv: 33, label: '33kV', um: 36, cable: 'IEC 60502-2 18/30(36)kV 케이블' },
-];
+/** 내부망(집전선로) 전압 (kV). 국내 배전 표준인 22.9kV(25.8kV급 기기, 동심중성선 케이블) 하나만 다룬다. */
+export const MV_KV = 22.9;
 
-/** 전압(kV)이 속하는 등급. 25.8kV 를 넘으면 36kV급으로 본다. */
-export function mvClassOf(kv) {
-  return Number(kv) > 25.8 + 1e-9 ? MV_CLASSES[1] : MV_CLASSES[0];
-}
-
-/** 화면에 쓰는 전압 이름: 22.9 → '22.9kV', 33 → '33kV' */
+/** 화면에 쓰는 전압 이름: 22.9 → '22.9kV' */
 export function mvName(kv) {
   return `${Math.round(Number(kv) * 10) / 10}kV`;
 }
 
-/** 고른 내부망 케이블 계열을, 도체 재질은 그대로 두고 그 전압 등급의 계열로 맞춘다. */
-export function mvFamilyFor(id, kv) {
-  const cls = mvClassOf(kv).id;
+// 예전에 있던 33kV 내부망 계열. 그렇게 저장된 안은 같은 도체 재질의 22.9kV 계열로 옮긴다
+const OLD_MV_FAMILIES = { 'mv33-cu': 'mv-cu', 'mv33-al': 'mv-al' };
+
+/** 내부망 케이블 계열 id 를 지금 있는 계열로 맞춘다(없는 id 면 동 도체 계열). */
+export function mvFamilyFor(id) {
   const cur = CABLE_FAMILIES[id];
-  if (cur && cur.use.includes('mv') && cur.kvClass === cls) return cur.id;
-  const material = cur && cur.use.includes('mv') ? cur.material : 'Cu';
-  const list = Object.values(CABLE_FAMILIES).filter((f) => f.use.includes('mv') && f.kvClass === cls);
-  return (list.find((f) => f.material === material) || list[0]).id;
+  if (cur && cur.use.includes('mv')) return cur.id;
+  return OLD_MV_FAMILIES[id] || 'mv-cu';
 }
 
 export function familyOf(id, category) {
@@ -263,10 +182,8 @@ export function familyOf(id, category) {
   return f || CABLE_FAMILIES['lv-cu'];
 }
 
-/** @param kv 내부망(mv) 계열을 그 전압 등급 것만 받을 때 넣는다 */
-export function familiesFor(category, kv) {
-  const cls = category === 'mv' && kv != null ? mvClassOf(kv).id : null;
-  return Object.values(CABLE_FAMILIES).filter((f) => f.use.includes(category) && (!cls || f.kvClass === cls));
+export function familiesFor(category) {
+  return Object.values(CABLE_FAMILIES).filter((f) => f.use.includes(category));
 }
 
 export function ampacityOf(sz, install) {
@@ -281,16 +198,9 @@ export function installOf(fam, install) {
   return fam.installs && fam.installs[install] ? install : Object.keys(fam.installs || { duct: '' })[0];
 }
 
-/** 동 차폐(와이어 스크린) 단면적 (㎟). 계열의 screen = [[도체 굵기 상한, 차폐 단면적], ...] */
-export function screenOf(fam, s) {
-  if (!fam.screen) return 0;
-  for (const [upTo, area] of fam.screen) if (s <= upTo) return area;
-  return fam.screen[fam.screen.length - 1][1];
-}
-
-/** 단심 케이블 1 m 의 금속 질량 (kg). 동심 중성선과 차폐는 동으로 본다. */
+/** 단심 케이블 1 m 의 금속 질량 (kg). 동심 중성선은 동으로 본다. */
 export function metalKgPerM(fam, s) {
-  const neutralCu = ((fam.neutralFrac || 0) * s + screenOf(fam, s)) * CU_DENSITY * 1e-3;
+  const neutralCu = (fam.neutralFrac || 0) * s * CU_DENSITY * 1e-3;
   if (fam.material === 'Al') return { cu: neutralCu, al: s * AL_DENSITY * 1e-3 };
   return { cu: s * CU_DENSITY * 1e-3 + neutralCu, al: 0 };
 }

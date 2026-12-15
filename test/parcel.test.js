@@ -347,7 +347,7 @@ test('필지: 인버터 배치 방식과 센트럴 인버터에서도 계산된�
 
 test('필지: 자동 최적화와 스윕도 필지 배치로 계산된다', async () => {
   const base = split(12, 60, 3, { parcelCols: 4 });
-  const res = await optimizeDesign(base, { placement: ['center', 'roadside'], voltage: [22.9, 33], sizing: ['min', 'econ'] }, { objective: 'total' }, {});
+  const res = await optimizeDesign(base, { placement: ['center', 'roadside'], mvFamily: ['mv-cu', 'mv-al'], sizing: ['min', 'econ'] }, { objective: 'total' }, {});
   assert.equal(res.runs.length, 8);
   for (const run of res.runs) {
     assert.equal(run.summary.nStations, 12);

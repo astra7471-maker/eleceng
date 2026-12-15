@@ -3,8 +3,8 @@
 // 조합 하나의 계산은 수십 ms 이고, 배치·군집 결과는 캐시로 재사용되므로 수백 조합을 통째로
 // 계산하는 편이 근사 탐색보다 단순하고 빠짐이 없다.
 
-import { CABLE_FAMILIES, lossValuePerW, mvClassOf } from './cables.js';
-import { clone, setMvVoltage } from './defaults.js';
+import { CABLE_FAMILIES, lossValuePerW } from './cables.js';
+import { clone } from './defaults.js';
 import { evaluate, summarize } from './evaluate.js';
 
 /**
@@ -50,20 +50,6 @@ export const OPT_DIMENSIONS = [
     current: (p) => p.station.count,
   },
   {
-    // 전압을 바꾸면 피더 한도(같은 전류)와 케이블 계열(같은 재질)이 함께 따라간다
-    id: 'voltage',
-    label: '내부망 전압',
-    levels: [
-      { v: 22.9, name: '22.9kV' },
-      { v: 33, name: '33kV' },
-    ],
-    apply: (p, v) => {
-      setMvVoltage(p, v);
-    },
-    current: (p) => mvClassOf(p.mv.voltageKv).kv,
-  },
-  {
-    // 값은 22.9kV 계열 이름이지만 재질만 뜻한다. 33kV 에서는 같은 재질의 18/30kV 계열이 쓰인다
     id: 'mvFamily',
     label: '내부망 도체',
     levels: [
@@ -236,15 +222,13 @@ export function recost(model, econ) {
   const cable = model.aCu * econ.cuPrice + model.aAl * econ.alPrice + model.c0;
   const install = econ.install && econ.install.include ? model.installAll * (econ.installScale == null ? 1 : econ.installScale) : 0;
   const trench = econ.includeTrench ? model.trenchM * econ.trenchCost : 0;
-  // 33kV 안은 수배전반 설비비에 할증이 붙는다
-  const premium = model.hv ? 1 + (Number(econ.equip33Pct) || 0) / 100 : 1;
-  const station = econ.includeStation ? (model.nStations * econ.stationFixed * 1e6 + model.kvaSum * econ.transformerPerKva) * premium : 0;
+  const station = econ.includeStation ? model.nStations * econ.stationFixed * 1e6 + model.kvaSum * econ.transformerPerKva : 0;
   const loss = econ.includeLoss ? model.lossW * lossValuePerW(econ) : 0;
   const capex = cable + install + trench + station;
   return { cable, install, trench, station, loss, capex, total: capex + loss };
 }
 
-// lo·hi 는 시험할 배율 범위(기본 0.2배 ~ 5배). need 는 그 가정이 의미를 가지려면 조합들이 갖춰야 할 조건.
+// lo·hi 를 적으면 시험할 배율 범위가 그 값이 된다(없으면 0.2배 ~ 5배).
 export const SENS_FACTORS = [
   { id: 'cu', label: '전기동 단가', unit: '원/kg', get: (e) => e.cuPrice, set: (e, v) => (e.cuPrice = v), on: () => true, keys: ['total', 'capex', 'cable'] },
   { id: 'al', label: '알루미늄 단가', unit: '원/kg', get: (e) => e.alPrice, set: (e, v) => (e.alPrice = v), on: () => true, keys: ['total', 'capex', 'cable'] },
@@ -252,19 +236,6 @@ export const SENS_FACTORS = [
   { id: 'trench', label: '트렌치 단가', unit: '원/m', get: (e) => e.trenchCost, set: (e, v) => (e.trenchCost = v), on: (e) => e.includeTrench, keys: ['total', 'capex'] },
   { id: 'stationFixed', label: '수배전반 1대 고정비', unit: '백만원', get: (e) => e.stationFixed, set: (e, v) => (e.stationFixed = v), on: (e) => e.includeStation, keys: ['total', 'capex'] },
   { id: 'xfmr', label: '변압기 등 용량 비례분', unit: '원/kVA', get: (e) => e.transformerPerKva, set: (e, v) => (e.transformerPerKva = v), on: (e) => e.includeStation, keys: ['total', 'capex'] },
-  {
-    // 22.9kV 안과 33kV 안이 함께 있을 때만 뜻이 있다. 0% 부터 10배까지 본다(손익분기 할증을 찾으려고)
-    id: 'equip33',
-    label: '33kV 설비 할증',
-    unit: '%',
-    get: (e) => e.equip33Pct,
-    set: (e, v) => (e.equip33Pct = v),
-    on: (e) => e.includeStation,
-    need: (runs) => runs.some((r) => r.summary.costModel.hv) && runs.some((r) => !r.summary.costModel.hv),
-    lo: 0,
-    hi: 10,
-    keys: ['total', 'capex'],
-  },
   { id: 'energy', label: '전력 판매 단가', unit: '원/kWh', get: (e) => e.energyPrice, set: (e, v) => (e.energyPrice = v), on: (e) => e.includeLoss, keys: ['total'] },
 ];
 
@@ -302,10 +273,8 @@ export function sensitivity(res, baseEcon) {
   const diff = (i) => res.dims.filter((d) => res.runs[i].choice[d.id] !== res.runs[base].choice[d.id]).map((d) => ({ label: d.label, from: d.names[String(res.runs[base].choice[d.id])], to: d.names[String(res.runs[i].choice[d.id])] }));
 
   const rows = [];
-  const feasRuns = feas.map((i) => res.runs[i]);
   for (const f of SENS_FACTORS) {
     if (!f.keys.includes(key) || !f.on(baseEcon)) continue;
-    if (f.need && !f.need(feasRuns)) continue;
     const v0 = f.get(baseEcon);
     if (!(v0 > 0)) continue;
     const loM = f.lo == null ? 0.2 : f.lo;

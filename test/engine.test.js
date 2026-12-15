@@ -9,11 +9,11 @@ import { buildAnchors, placeStations, sizeLimits } from '../src/engine/stations.
 import { designFeeders, routeCost, totalCost } from '../src/engine/mv.js';
 import {
   CABLE_FAMILIES,
+  MV_KV,
   circuitPerformance,
   groupFactor,
   lossValuePerW,
   metalKgPerM,
-  mvClassOf,
   mvFamilyFor,
   mvName,
   parallelFactor,
@@ -22,10 +22,10 @@ import {
   trenchBanks,
   unitPrice,
 } from '../src/engine/cables.js';
-import { DEFAULT_PARAMS, SITE_PRESETS, clone, migrateParams, normalizeParams, setMvVoltage, setPath } from '../src/engine/defaults.js';
+import { DEFAULT_PARAMS, SITE_PRESETS, clone, migrateParams, normalizeParams, setPath } from '../src/engine/defaults.js';
 import { evaluate, summarize } from '../src/engine/evaluate.js';
 import { runSweep } from '../src/engine/sweep.js';
-import { OBJECTIVES, optimizeDesign, recost, sensitivity } from '../src/engine/optimize.js';
+import { OBJECTIVES, OPT_DIMENSIONS, SENS_FACTORS, optimizeDesign, recost, sensitivity } from '../src/engine/optimize.js';
 import { rectTouchesPolygon } from '../src/engine/geometry.js';
 
 const near = (a, b, rel = 1e-9, abs = 1e-9) => Math.abs(a - b) <= Math.max(abs, rel * Math.max(Math.abs(a), Math.abs(b)));
@@ -1005,246 +1005,77 @@ test('민감도: 찾은 임계값 바로 안쪽에서는 최적안이 그대로�
   assert.equal(sensitivity(byLen, econ), null);
 });
 
-// ── 내부망 전압 (22.9kV · 33kV) ───────────────────────────────────
-const at33 = (kv = {}) => setMvVoltage(withSet(kv), 33);
-
-test('33kV: 전압 등급에 맞는 케이블 계열과 피더 한도로 맞춰진다', () => {
-  assert.equal(mvClassOf(22.9).id, '22.9');
-  assert.equal(mvClassOf(25.8).id, '22.9');
-  assert.equal(mvClassOf(33).id, '33');
-  assert.equal(mvClassOf(34.5).id, '33');
+// ── 내부망 전압: 22.9kV 하나만 다룬다 ─────────────────────────────
+test('내부망 전압: 22.9kV 계열만 있고, 다른 전압으로 저장된 안은 22.9kV 로 옮겨진다', () => {
+  assert.equal(MV_KV, 22.9);
   assert.equal(mvName(22.9), '22.9kV');
-  assert.equal(mvName(33), '33kV');
-  assert.equal(mvFamilyFor('mv-cu', 33), 'mv33-cu');
-  assert.equal(mvFamilyFor('mv-al', 33), 'mv33-al');
-  assert.equal(mvFamilyFor('mv33-al', 22.9), 'mv-al');
-  assert.equal(mvFamilyFor('mv33-cu', 33), 'mv33-cu');
-  assert.equal(mvFamilyFor('없는 계열', 33), 'mv33-cu');
-  assert.equal(mvFamilyFor('lv-al', 22.9), 'mv-cu'); // 내부망 계열이 아니면 그 등급의 동 계열
+  assert.deepEqual(
+    Object.values(CABLE_FAMILIES)
+      .filter((f) => f.use.includes('mv'))
+      .map((f) => f.id)
+      .sort(),
+    ['mv-al', 'mv-cu'],
+  );
+  assert.equal(mvFamilyFor('mv-cu'), 'mv-cu');
+  assert.equal(mvFamilyFor('mv-al'), 'mv-al');
+  assert.equal(mvFamilyFor('mv33-cu'), 'mv-cu'); // 예전에 있던 33kV 계열은 같은 재질의 22.9kV 계열로
+  assert.equal(mvFamilyFor('mv33-al'), 'mv-al');
+  assert.equal(mvFamilyFor('없는 계열'), 'mv-cu');
+  assert.equal(mvFamilyFor('lv-al'), 'mv-cu'); // 내부망 계열이 아니면 동 계열
 
-  // 전압을 바꾸면 피더 한도는 같은 전류로, 케이블은 같은 재질의 그 등급 계열로
-  const amps = (q) => (q.mv.feederMaxMva * 1000) / (Math.sqrt(3) * q.mv.voltageKv);
-  const p = clone(DEFAULT_PARAMS);
-  const a0 = amps(p);
-  setMvVoltage(p, 33);
-  assert.equal(p.mv.voltageKv, 33);
-  assert.equal(p.mv.feederMaxMva, 21.6);
-  assert.ok(Math.abs(amps(p) - a0) / a0 < 0.003);
-  assert.equal(p.cables.mv.family, 'mv33-cu');
-  const sizes33 = CABLE_FAMILIES['mv33-cu'].sizes.map((z) => z.s);
-  assert.ok(sizes33.includes(p.cables.mv.size) && sizes33.includes(p.cables.mv.minSize));
-  assert.ok(CABLE_FAMILIES['mv33-cu'].installs[p.cables.mv.install]);
-  // 되돌리면 원래대로이고, 여러 번 오가도 값이 밀려나지 않는다
-  setMvVoltage(p, 22.9);
-  assert.deepEqual(p, clone(DEFAULT_PARAMS));
-  for (let i = 0; i < 5; i++) {
-    setMvVoltage(p, 33);
-    setMvVoltage(p, 22.9);
-  }
-  assert.deepEqual(p, clone(DEFAULT_PARAMS));
-  setMvVoltage(p, 22.9); // 같은 전압이면 아무것도 바뀌지 않는다
-  assert.deepEqual(p, clone(DEFAULT_PARAMS));
-  assert.equal(at33({ 'cables.mv.family': 'mv-al' }).cables.mv.family, 'mv33-al');
+  // 예전 예시(기본안에서 전압만 33kV 로 바꿔 저장한 것): 피더 한도는 같은 전류로, 케이블은 가장 가까운 굵기로 돌아와 기본안과 같아진다
+  const old = withSet({ 'mv.voltageKv': 33, 'mv.feederMaxMva': 21.6, 'cables.mv.family': 'mv33-cu', 'cables.mv.size': 300, 'cables.mv.minSize': 50, 'cables.mv.install': 'duct1' });
+  old.econ.equip33Pct = 15; // 없어진 항목은 버려진다
+  old.econ.install.mvTerm33 = 420000;
+  const n = normalizeParams(old);
+  assert.deepEqual(n, normalizeParams(DEFAULT_PARAMS));
+  assert.ok(!('equip33Pct' in n.econ) && !('mvTerm33' in n.econ.install));
+  assert.deepEqual(normalizeParams(n), n); // 한 번 옮긴 뒤로는 그대로다
+  const r = evaluate(old);
+  assert.equal(r.mvName, '22.9kV');
+  assert.equal(r.params.mv.voltageKv, 22.9);
+  assert.ok(r.boq.filter((b) => b.cat === 'mv').length > 0 && r.boq.filter((b) => b.cat === 'mv').every((b) => b.family === 'mv-cu'));
+  assert.equal(r.cost.total, evaluate(DEFAULT_PARAMS).cost.total);
 
-  // 전압 값만 바꿔 넣은 시나리오(예전 저장분, 스윕)도 계열은 등급을 따라간다
-  const r = evaluate(withSet({ 'mv.voltageKv': 33, 'cables.mv.family': 'mv-al' }));
-  assert.equal(r.params.cables.mv.family, 'mv33-al');
-  assert.equal(r.mvName, '33kV');
-  assert.ok(r.boq.filter((b) => b.cat === 'mv').length > 0 && r.boq.filter((b) => b.cat === 'mv').every((b) => b.family === 'mv33-al'));
-  assert.equal(evaluate(DEFAULT_PARAMS).mvName, '22.9kV');
-  // 33kV 계열 표는 굵기가 늘면 허용전류가 늘고 저항이 준다
-  for (const id of ['mv33-cu', 'mv33-al']) {
-    const fam = CABLE_FAMILIES[id];
-    assert.equal(fam.kvClass, '33');
-    for (let i = 1; i < fam.sizes.length; i++) {
-      for (const k of Object.keys(fam.installs)) assert.ok(fam.sizes[i].amp[k] > fam.sizes[i - 1].amp[k], `${id} ${k} ${fam.sizes[i].s}`);
-      assert.ok(fam.sizes[i].r20 < fam.sizes[i - 1].r20);
-      assert.ok(fam.sizes[i].x < fam.sizes[i - 1].x);
-    }
-    // 1공 3조 < 1공 1조 < 직매
-    for (const z of fam.sizes) assert.ok(z.amp.duct < z.amp.duct1 && z.amp.duct1 < z.amp.direct, `${id} ${z.s}`);
-  }
-  // 같은 굵기·같은 포설이면 알루미늄 허용전류는 동의 0.75~0.85배
-  CABLE_FAMILIES['mv33-cu'].sizes.forEach((z, i) => {
-    const ratio = CABLE_FAMILIES['mv33-al'].sizes[i].amp.duct / z.amp.duct;
-    assert.ok(ratio > 0.75 && ratio < 0.85, `${z.s}: ${ratio}`);
-  });
-  // 표 값 대조: IEC 60502-2 표 B.2 의 동 300㎟ 는 관로 504 A·직매 526 A (지중 20℃, 1.5 K·m/W).
-  // 여기에 지중 25℃ 0.96, 토양 1.0 K·m/W 1.14(관로)·1.19(직매)를 곱한 값이 들어 있어야 한다.
-  const cu300 = CABLE_FAMILIES['mv33-cu'].sizes.find((z) => z.s === 300);
-  assert.equal(cu300.amp.duct1, Math.round(504 * 0.96 * 1.14));
-  assert.equal(cu300.amp.direct, Math.round(526 * 0.96 * 1.19));
-  assert.equal(cu300.amp.duct, Math.round(504 * 0.96 * 1.14 * 0.9));
-  const al400 = CABLE_FAMILIES['mv33-al'].sizes.find((z) => z.s === 400);
-  assert.equal(al400.amp.duct1, Math.round(451 * 0.96 * 1.14));
-  assert.equal(al400.amp.direct, Math.round(470 * 0.96 * 1.19));
+  // 알루미늄이면 알루미늄 계열로, 피더 한도는 같은 전류(15 MVA × 22.9 ÷ 33)로
+  const al = normalizeParams(withSet({ 'mv.voltageKv': 33, 'cables.mv.family': 'mv33-al', 'cables.mv.size': 240, 'cables.mv.minSize': 50, 'cables.mv.install': 'direct' }));
+  assert.equal(al.mv.voltageKv, 22.9);
+  assert.equal(al.mv.feederMaxMva, 10.4);
+  assert.equal(al.cables.mv.family, 'mv-al');
+  assert.equal(al.cables.mv.size, 240);
+  assert.equal(al.cables.mv.minSize, 95);
+  assert.equal(al.cables.mv.install, 'direct');
+  // 22.9kV 보다 낮게 넣어 둔 값도 22.9kV 로 옮긴다(케이블 계열은 그대로)
+  const low = normalizeParams(withSet({ 'mv.voltageKv': 13.2 }));
+  assert.equal(low.mv.voltageKv, 22.9);
+  assert.equal(low.mv.feederMaxMva, 26);
+  assert.equal(low.cables.mv.family, 'mv-cu');
+  assert.equal(low.cables.mv.size, DEFAULT_PARAMS.cables.mv.size);
+  // 환산한 한도도 입력 범위 안에 든다
+  assert.equal(normalizeParams(withSet({ 'mv.voltageKv': 3, 'mv.feederMaxMva': 150 })).mv.feederMaxMva, 200);
+  // 22.9kV 인 안은 건드리지 않는다
+  const same = withSet({ 'mv.feederMaxMva': 12.3, 'cables.mv.family': 'mv-al', 'cables.mv.size': 400 });
+  assert.deepEqual(normalizeParams(same).mv, same.mv);
+  assert.equal(normalizeParams(same).cables.mv.size, 400);
 });
 
-test('33kV: 같은 구성에서 전류는 전압에 반비례하고 손실은 그 제곱으로 준다', () => {
-  // 피더 구성이 같아지도록 방사형(수배전반마다 단독 회선), 굵기는 고정
-  const a = evaluate(withSet({ 'mv.topology': 'radial', 'cables.mv.mode': 'fixed', 'cables.mv.size': 325 }));
-  const p = at33({ 'mv.topology': 'radial', 'cables.mv.mode': 'fixed', 'cables.mv.size': 325 });
-  assert.equal(p.cables.mv.size, 300);
-  const b = evaluate(p);
-  assert.equal(a.mvSegs.length, b.mvSegs.length);
-  assert.ok(a.mvSegs.length >= 20);
-  const k = 22.9 / 33;
-  a.mvSegs.forEach((g, i) => {
-    const h = b.mvSegs[i];
-    assert.equal(g.to, h.to);
-    assert.ok(near(g.route, h.route, 1e-12));
-    assert.ok(near(h.Idesign / g.Idesign, k, 1e-9));
-    assert.ok(near(h.I / g.I, k, 1e-9));
-    assert.equal(g.parallel, 1);
-    assert.equal(h.parallel, 1);
-    assert.equal(h.size, 300);
-  });
-  // 손실 = 3·I²·R·L 이므로 (22.9/33)² × (300㎟ 저항 / 325㎟ 저항)
-  assert.ok(near(b.stat.mv.lossW / a.stat.mv.lossW, k * k * (0.0601 / 0.0568), 1e-9));
-  assert.ok(b.stat.mv.vdMax < a.stat.mv.vdMax * 0.6);
-  // 내부망 앞 단계(DC 스트링, 저압, 수배전반 배정)는 전압과 무관하다
-  assert.ok(near(a.stat.dcString.cableLen, b.stat.dcString.cableLen, 1e-12));
-  assert.ok(near(a.stat.lv.cost, b.stat.lv.cost, 1e-12));
-  assert.deepEqual(a.stations.map((S) => [S.node, S.kva]), b.stations.map((S) => [S.node, S.kva]));
-});
-
-test('33kV: 피더 한도를 같은 전류로 환산하면 피더가 줄고 내부망 케이블이 준다', () => {
-  const a = evaluate(DEFAULT_PARAMS);
-  const b = evaluate(at33());
-  assert.ok(b.feeders.length < a.feeders.length, `${a.feeders.length} → ${b.feeders.length}`);
-  for (const f of b.feeders) assert.ok(f.kva / 1000 <= 21.6 + 1e-9);
-  assert.ok(b.feeders.some((f) => f.kva / 1000 > 15)); // 22.9kV 한도로는 못 묶던 피더
-  assert.ok(b.stat.mv.cableLen < a.stat.mv.cableLen);
-  assert.ok(b.stat.mv.cost < a.stat.mv.cost);
-  assert.ok(b.stat.mv.lossW < a.stat.mv.lossW);
-  assert.ok(b.trench.mv <= a.trench.mv + 1e-6);
-  assert.equal(b.warnings.filter((w) => w.level === 'error').length, 0);
-  for (const g of b.mvSegs) assert.ok(g.okAmp && g.I > 0);
-  // 주요 굵기만 쓰기(기본)면 50·95·150·240·400·630㎟ 안에서 고른다
-  assert.ok(b.boq.filter((x) => x.cat === 'mv').every((x) => [50, 95, 150, 240, 400, 630].includes(x.size)));
-  // 가벼운 구간만 있는 방사형에서는 전압을 올려도 케이블이 더 가늘어질 수 없으므로(이미 최소 굵기),
-  // 두 전압의 내부망 케이블비가 비슷해야 한다. 33kV 쪽 최소 굵기가 더 굵게 잡혀 불리해지면 안 된다.
-  const ra = evaluate(withSet({ 'mv.topology': 'radial' }));
-  const rb = evaluate(at33({ 'mv.topology': 'radial' }));
-  assert.equal(ra.feeders.length, rb.feeders.length);
-  assert.ok(Math.abs(rb.stat.mv.cost / ra.stat.mv.cost - 1) < 0.08, `방사형 내부망 케이블비 ${ra.stat.mv.cost} vs ${rb.stat.mv.cost}`);
-  const all = evaluate(at33({ 'cables.mv.stdOnly': false }));
-  assert.ok(all.stat.mv.cost <= b.stat.mv.cost + 1e-6);
-  // 33kV 케이블은 중성선(도체의 1/3) 대신 동 차폐 16·25·35㎟ 를 갖는다
-  assert.ok(near(metalKgPerM(CABLE_FAMILIES['mv33-cu'], 95).cu, (95 + 16) * 8.89e-3));
-  assert.ok(near(metalKgPerM(CABLE_FAMILIES['mv33-cu'], 150).cu, (150 + 16) * 8.89e-3));
-  assert.ok(near(metalKgPerM(CABLE_FAMILIES['mv33-cu'], 185).cu, (185 + 25) * 8.89e-3));
-  assert.ok(near(metalKgPerM(CABLE_FAMILIES['mv33-cu'], 300).cu, (300 + 25) * 8.89e-3));
-  const al = metalKgPerM(CABLE_FAMILIES['mv33-al'], 400);
-  assert.ok(near(al.cu, 35 * 8.89e-3) && near(al.al, 400 * 2.7e-3));
-  assert.ok(near(metalKgPerM(CABLE_FAMILIES['mv-cu'], 325).cu, ((325 * 4) / 3) * 8.89e-3)); // 22.9kV 계열은 그대로
-  // 물량표의 동 중량에 차폐가 들어간다
-  for (const row of b.boq.filter((x) => x.cat === 'mv')) assert.ok(near(row.cuKg, row.cableLen * metalKgPerM(CABLE_FAMILIES['mv33-cu'], row.size).cu, 1e-12));
-});
-
-test('33kV: 설비 할증과 종단접속 단가가 비용에 들어가고, 계수 재계산과 맞는다', () => {
-  const p = at33();
-  const r = evaluate(p);
+test('내부망 전압: 설비비에 전압 할증이 없고, 선택지·민감도에도 전압이 없다', () => {
+  const r = evaluate(DEFAULT_PARAMS);
   const e = r.params.econ;
   const base = r.stations.reduce((s, S) => s + e.stationFixed * 1e6 + S.kva * e.transformerPerKva, 0);
-  assert.ok(e.equip33Pct > 0);
-  assert.ok(near(r.cost.stationAll, base * (1 + e.equip33Pct / 100), 1e-12));
-  assert.ok(near(r.cost.stationPremium, (base * e.equip33Pct) / 100, 1e-9));
-  assert.ok(near(r.cost.total, r.cost.cable + r.cost.install + r.cost.trench + r.cost.station + r.cost.loss, 1e-12));
-  assert.ok(near(summarize(r).costStationPremium, r.cost.stationPremium, 1e-12));
-  // 종단접속: 구간 양 끝 × 3상 × 병렬 수, 33kV 단가로
-  const termCost = (res, unit) => {
-    const rows = res.boq.filter((b) => b.cat === 'mv');
-    const terms = rows.reduce((s, b) => s + b.circuits * 3 * b.parallel * 2, 0);
-    const len = rows.reduce((s, b) => s + b.cableLen, 0);
-    const install = rows.reduce((s, b) => s + b.install, 0);
-    assert.ok(terms > 0);
-    assert.ok(near(install, len * res.params.econ.install.mvPerM + terms * unit, 1e-12));
-  };
-  termCost(r, e.install.mvTerm33);
-  const r22 = evaluate(DEFAULT_PARAMS);
-  termCost(r22, r22.params.econ.install.mvTerm);
-  assert.notEqual(e.install.mvTerm33, e.install.mvTerm);
-  // 22.9kV 에는 할증이 없고, 33kV 도 할증을 0 으로 하면 설비비가 같다(수배전반 구성이 같으므로)
-  assert.equal(r22.cost.stationPremium, 0);
-  assert.equal(r22.cost.model.hv, false);
-  const r0 = evaluate(setPath(clone(p), 'econ.equip33Pct', 0));
-  assert.ok(near(r0.cost.stationAll, r22.cost.stationAll, 1e-12));
-  assert.equal(r0.cost.stationPremium, 0);
-  // 설비비를 총비용에서 빼면 할증도 빠진다
-  const off = evaluate(setPath(clone(p), 'econ.includeStation', false));
-  assert.equal(off.cost.station, 0);
-  assert.equal(summarize(off).costStationPremium, 0);
+  assert.equal(r.cost.stationAll, base);
+  assert.ok(!('stationPremium' in r.cost) && !('hv' in r.cost.model) && !('costStationPremium' in summarize(r)));
+  // 종단접속: 구간 양 끝 × 3상 × 병렬 수
+  const rows = r.boq.filter((b) => b.cat === 'mv');
+  const terms = rows.reduce((s, b) => s + b.circuits * 3 * b.parallel * 2, 0);
+  assert.ok(terms > 0);
+  assert.ok(near(rows.reduce((s, b) => s + b.install, 0), rows.reduce((s, b) => s + b.cableLen, 0) * e.install.mvPerM + terms * e.install.mvTerm, 1e-12));
   // 계수로 다시 구한 비용
-  assert.equal(r.cost.model.hv, true);
   const c = recost(r.cost.model, e);
   assert.ok(near(c.station, r.cost.station, 1e-12));
-  assert.ok(near(c.install, r.cost.install, 1e-12));
   assert.ok(near(c.total, r.cost.total, 2e-4));
-  const r2 = evaluate(setPath(setPath(clone(p), 'econ.equip33Pct', 27), 'econ.stationFixed', 140));
+  const r2 = evaluate(withSet({ 'econ.stationFixed': 140 }));
   assert.ok(near(recost(r.cost.model, r2.params.econ).total, r2.cost.total, 2e-4));
-  assert.ok(near(recost(r22.cost.model, r2.params.econ).station, r22.stations.reduce((s, S) => s + 140e6 + S.kva * e.transformerPerKva, 0), 1e-12)); // 22.9kV 안은 할증과 무관
-});
-
-test('33kV: 최적화에 전압을 넣으면 두 전압을 함께 견주고, 할증 손익분기를 찾는다', async () => {
-  const cache = {};
-  const res = await optimizeDesign(DEFAULT_PARAMS, { stations: [16, 20], voltage: [22.9, 33], mvFamily: ['mv-cu', 'mv-al'] }, { objective: 'total' }, cache);
-  assert.equal(res.runs.length, 8);
-  assert.deepEqual(res.dims.map((d) => d.id), ['stations', 'voltage', 'mvFamily']);
-  assert.deepEqual(res.dims[1].names, { 22.9: '22.9kV', 33: '33kV' });
-  for (const r of res.runs) {
-    const kv = r.choice.voltage;
-    assert.equal(r.summary.mvKv, kv);
-    assert.equal(r.summary.costModel.hv, kv === 33);
-    assert.equal(r.params.mv.feederMaxMva, kv === 33 ? 21.6 : 15);
-    // 도체 선택지는 재질만 뜻하고, 계열은 전압 등급을 따른다
-    const fam = CABLE_FAMILIES[normalizeParams(r.params).cables.mv.family];
-    assert.equal(fam.kvClass, kv === 33 ? '33' : '22.9');
-    assert.equal(fam.material, r.choice.mvFamily === 'mv-al' ? 'Al' : 'Cu');
-    assert.ok(r.feasible);
-  }
-  const eff = res.effects.find((x) => x.id === 'voltage');
-  assert.ok(eff && eff.levels.length === 2 && eff.levels.every((l) => l.best !== null));
-
-  const econ = normalizeParams(DEFAULT_PARAMS).econ;
-  const sens = sensitivity(res, econ);
-  const row = sens.rows.find((x) => x.id === 'equip33');
-  assert.ok(row, '33kV 설비 할증 행');
-  assert.equal(row.base, econ.equip33Pct);
-  assert.equal(row.lo, 0);
-  assert.equal(row.hi, 10);
-  // 닫힌 식으로 구한 손익분기와 견준다: 22.9kV 최선 = 33kV 최선(할증 q%)
-  const totalAt = (i, pct) => recost(res.runs[i].summary.costModel, { ...econ, equip33Pct: pct }).total;
-  const idx = res.runs.map((_, i) => i);
-  const best22 = Math.min(...idx.filter((i) => res.runs[i].choice.voltage === 22.9).map((i) => totalAt(i, 0)));
-  const best33 = (pct) => Math.min(...idx.filter((i) => res.runs[i].choice.voltage === 33).map((i) => totalAt(i, pct)));
-  assert.ok(best33(0) < best22, '할증이 없으면 33kV 가 싸야 한다(케이블·손실만 줄어드므로)');
-  let lo = 0;
-  let hi = 300;
-  for (let t = 0; t < 60; t++) {
-    const mid = (lo + hi) / 2;
-    if (best33(mid) < best22) lo = mid;
-    else hi = mid;
-  }
-  const even = (lo + hi) / 2;
-  const baseIs33 = res.runs[sens.baseRun].choice.voltage === 33;
-  const flip = baseIs33 ? row.high : row.low;
-  assert.equal(baseIs33, econ.equip33Pct < even);
-  assert.ok(flip, `손익분기 ${even.toFixed(2)}% 가 범위 0~${econ.equip33Pct * 10}% 안에 있으므로 찾아야 한다`);
-  assert.ok(Math.abs(flip.value - even) < 0.01, `${flip.value} vs ${even}`);
-  assert.ok(flip.changed.some((c) => c.label === '내부망 전압'));
-  assert.equal(baseIs33 ? row.low : row.high, null); // 반대쪽으로는 바뀌지 않는다
-
-  // 전압을 하나만 보면 할증은 순위와 무관하므로 행이 없다
-  const only22 = await optimizeDesign(DEFAULT_PARAMS, { stations: [16, 20], mvFamily: ['mv-cu', 'mv-al'] }, { objective: 'total' }, cache);
-  assert.equal(sensitivity(only22, econ).rows.find((x) => x.id === 'equip33'), undefined);
-  const only33 = await optimizeDesign(at33(), { stations: [16, 20], mvFamily: ['mv-cu', 'mv-al'] }, { objective: 'total' }, cache);
-  assert.ok(only33.runs.every((r) => r.summary.costModel.hv));
-  assert.equal(sensitivity(only33, normalizeParams(at33()).econ).rows.find((x) => x.id === 'equip33'), undefined);
-
-  // 스윕에서도 전압을 나눠 볼 수 있다(화면의 ‘나눠 보기’와 같은 방식)
-  const sw = await runSweep(DEFAULT_PARAMS, { path: 'station.count', values: [16, 20] }, { apply: (q, v) => setMvVoltage(q, v), values: [22.9, 33] }, cache);
-  assert.equal(sw.rows.length, 4);
-  assert.deepEqual(sw.rows.map((x) => x.summary.mvKv), [22.9, 22.9, 33, 33]);
-  assert.ok(sw.rows[2].summary.costMv < sw.rows[0].summary.costMv);
+  assert.ok(!OPT_DIMENSIONS.some((d) => d.id === 'voltage'));
+  assert.ok(!SENS_FACTORS.some((f) => f.id === 'equip33'));
 });

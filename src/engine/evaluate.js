@@ -16,7 +16,6 @@ import {
   installOf,
   lossValuePerW,
   metalKgPerM,
-  mvClassOf,
   mvName,
   parallelFactor,
   priceBookEntry,
@@ -480,7 +479,7 @@ export function evaluate(input, cache = null) {
     q.dev.colN = q.e.n;
   }
 
-  // ── 내부망(22.9kV 또는 33kV) 집전 피더 ──────────────────────────
+  // ── 내부망(22.9kV) 집전 피더 ─────────────────────────────────────
   const Vmv = p.mv.voltageKv * 1000;
   const mvText = mvName(p.mv.voltageKv);
   const closed = p.mv.topology === 'loop';
@@ -720,10 +719,8 @@ export function evaluate(input, cache = null) {
   function finish(o) {
     const boqRows = o.boq;
     const ins = p.econ.install;
-    // 33kV(36kV급)면 종단접속재와 수배전반 설비가 22.9kV(25.8kV급)보다 비싸다
-    const hv = mvClassOf(p.mv.voltageKv).id === '33';
     const perM = { dcString: ins.dcPerM, dcMain: ins.lvPerM, lv: ins.lvPerM, mv: ins.mvPerM };
-    const perTerm = { dcString: ins.dcTerm, dcMain: ins.lvTerm, lv: ins.lvTerm, mv: hv ? ins.mvTerm33 : ins.mvTerm };
+    const perTerm = { dcString: ins.dcTerm, dcMain: ins.lvTerm, lv: ins.lvTerm, mv: ins.mvTerm };
     let installAll = 0;
     // 단가 가정을 바꿔 다시 계산할 때 쓰는 계수: 케이블비 = aCu × 동 단가 + aAl × 알루미늄 단가 + c0
     const model = { aCu: 0, aAl: 0, c0: 0 };
@@ -801,8 +798,7 @@ export function evaluate(input, cache = null) {
     totals.lossMWhYr = (totals.lossW / 1e6) * p.econ.lossHours;
     const lossNpv = totals.lossW * lossValuePerW(p.econ);
     const trenchAll = o.trench.total * p.econ.trenchCost;
-    const stationBase = o.stations.reduce((s, S) => s + p.econ.stationFixed * 1e6 + S.kva * p.econ.transformerPerKva, 0);
-    const stationAll = stationBase * (hv ? 1 + p.econ.equip33Pct / 100 : 1);
+    const stationAll = o.stations.reduce((s, S) => s + p.econ.stationFixed * 1e6 + S.kva * p.econ.transformerPerKva, 0);
     const cost = {
       cable: totals.cableCost,
       install: ins.include ? installAll : 0,
@@ -813,7 +809,6 @@ export function evaluate(input, cache = null) {
       lossNpv,
       trenchAll,
       stationAll,
-      stationPremium: stationAll - stationBase, // 33kV 할증분(설비비에 들어 있다)
       installAll,
     };
     cost.capex = cost.cable + cost.install + cost.trench + cost.station;
@@ -826,7 +821,6 @@ export function evaluate(input, cache = null) {
       nStations: o.stations.length,
       kvaSum: o.stations.reduce((s, S) => s + S.kva, 0),
       lossW: totals.lossW,
-      hv, // 33kV 설비 할증 대상인지
     };
 
     const tableDev = o.grouping ? o.grouping.tableGroup : new Int32Array(0);
@@ -933,7 +927,6 @@ export function summarize(r) {
     costInstall: r.cost.install,
     costTrench: r.cost.trench,
     costStation: r.cost.station,
-    costStationPremium: r.params.econ.includeStation ? r.cost.stationPremium : 0,
     costModel: r.cost.model,
     costLoss: r.cost.lossNpv, // 손실 현재가치(총비용 포함 여부와 무관)
     costLossInc: r.cost.loss, // 총비용에 들어간 손실분

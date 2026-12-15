@@ -1,7 +1,7 @@
 // 시나리오 기본값과 입력 정리.
 // 모든 값은 개념설계 비교용 대표값이며 화면에서 바꿀 수 있다.
 
-import { CABLE_FAMILIES, mvFamilyFor } from './cables.js';
+import { CABLE_FAMILIES, MV_KV, mvFamilyFor } from './cables.js';
 
 export const DEFAULT_PARAMS = {
   v: 3, // 파라미터 형식 버전 (2: 트렌치 점유 기반 저감, 3: 포설·단말 공사비)
@@ -61,9 +61,9 @@ export const DEFAULT_PARAMS = {
     plants: 0,
   },
   mv: {
-    voltageKv: 22.9, // 내부망(집전선로) 전압: 22.9 또는 33. 바꿀 때는 setMvVoltage() 를 쓴다
+    voltageKv: 22.9, // 내부망(집전선로) 전압. 22.9kV 하나만 다룬다(다른 값으로 저장된 안은 normalizeParams 가 22.9kV 로 옮긴다)
     topology: 'chain', // 'radial' 방사형 | 'chain' 직렬(수지상) | 'loop' 루프
-    feederMaxMva: 15, // 피더 1회선 한도. 그 전압에서의 값(22.9kV 15 MVA = 33kV 21.6 MVA = 378 A)
+    feederMaxMva: 15, // 피더 1회선 한도 (22.9kV 15 MVA = 378 A)
     pf: 0.99,
     faultKa: 0, // 내부망 모선 단락전류 (kA). 0 이면 단락 강도 검토를 하지 않는다
     faultSec: 0.5, // 단락 지속(차단)시간 (s)
@@ -120,7 +120,7 @@ export const DEFAULT_PARAMS = {
       maxSizes: 0,
     },
     mv: {
-      family: 'mv-cu', // 전압 등급에 맞는 계열로 자동으로 맞춰진다(22.9kV: mv-*, 33kV: mv33-*)
+      family: 'mv-cu',
       mode: 'min',
       size: 325,
       minSize: 60,
@@ -131,7 +131,7 @@ export const DEFAULT_PARAMS = {
       endAllow: 15,
       margin: 1.0,
       taper: true, // 구간별로 굵기를 줄여 나감
-      stdOnly: true, // 22.9kV: 한전 표준 굵기(60·200·325·600㎟)만, 33kV: 주요 굵기(50·95·150·240·400·630㎟)만 사용
+      stdOnly: true, // 한전 표준 굵기(동 60·200·325·600㎟)만 사용
       maxSizes: 0,
     },
     priceOverrides: {}, // { 'family|size': 원/m }
@@ -148,9 +148,6 @@ export const DEFAULT_PARAMS = {
     trenchCost: 40000, // 원/m
     stationFixed: 100, // 수배전반 1대 고정비: 22.9kV 개폐기·저압반·함체·기초 (백만원/대, 가정값)
     transformerPerKva: 30000, // 변압기·저압 주차단기 등 용량에 비례하는 부분 (원/kVA, 가정값)
-    // 내부망이 33kV(36kV급)일 때 수배전반 설비비에 얹는 할증 (%, 가정값).
-    // 해외 가격표로는 변압기 +6% 안팎, 개폐장치는 +0~15% 부터 링메인유닛 약 3배까지여서 설비비 전체로 6~30% 범위다
-    equip33Pct: 15,
     includeTrench: true, // 총비용에 트렌치 공사비 포함
     includeStation: true, // 총비용에 수배전반 설비비 포함
     includeLoss: true, // 총비용에 손실 현재가치 포함
@@ -163,7 +160,6 @@ export const DEFAULT_PARAMS = {
       dcTerm: 2000,
       lvTerm: 15000,
       mvTerm: 350000, // 22.9kV 종단접속
-      mvTerm33: 420000, // 33kV(36kV급) 종단접속 (해외 가격표로는 24kV급의 1.1~1.4배)
     },
   },
 };
@@ -204,7 +200,6 @@ const LIMITS = {
   'station.plants': [0, 400],
   'station.balanceTol': [0, 50],
   'station.lvAtStation': [0, 200],
-  'mv.voltageKv': [3, 66],
   'mv.feederMaxMva': [1, 200],
   'mv.pf': [0.8, 1],
   'mv.faultKa': [0, 63],
@@ -224,14 +219,12 @@ const LIMITS = {
   'econ.trenchCost': [0, 1e7],
   'econ.stationFixed': [0, 1e5],
   'econ.transformerPerKva': [0, 1e7],
-  'econ.equip33Pct': [0, 300],
   'econ.install.dcPerM': [0, 1e6],
   'econ.install.lvPerM': [0, 1e6],
   'econ.install.mvPerM': [0, 1e6],
   'econ.install.dcTerm': [0, 1e7],
   'econ.install.lvTerm': [0, 1e7],
   'econ.install.mvTerm': [0, 1e8],
-  'econ.install.mvTerm33': [0, 1e8],
 };
 
 const CABLE_LIMITS = {
@@ -368,8 +361,7 @@ export function normalizeParams(input) {
   g.auto = !!g.auto;
   g.spacing = [0, 0.25, 0.5].reduce((a, b) => (Math.abs(b - g.spacing) < Math.abs(a - g.spacing) ? b : a));
   for (const k of ['lvPerTrench', 'mvPerTrench', 'dcPerTrench']) g[k] = Math.round(g[k]);
-  // 내부망 케이블 계열은 전압 등급을 따라간다(도체 재질은 유지)
-  p.cables.mv.family = mvFamilyFor(p.cables.mv.family, p.mv.voltageKv);
+  pinMvVoltage(p);
   p.v = PARAMS_VERSION;
   if (!isObj(p.station.overrides)) p.station.overrides = {};
   if (!isObj(p.cables.priceOverrides)) p.cables.priceOverrides = {};
@@ -384,19 +376,20 @@ export function normalizeParams(input) {
 }
 
 /**
- * 내부망 전압을 바꾼다. 전압만 바꾸면 비교가 되지 않으므로 함께 맞춘다.
+ * 내부망은 22.9kV 만 다룬다. 다른 전압(예전의 33kV 등)으로 저장된 안은 22.9kV 로 옮긴다.
  *  - 피더 1회선 한도: 개폐기 정격·케이블 허용전류가 전류로 정해지므로, 같은 전류가 되게 환산한다.
- *  - 케이블 계열: 같은 도체 재질의 그 전압 등급 계열로. 고정 굵기·최소 굵기는 가장 가까운 굵기로.
- * @param p 시나리오 파라미터(직접 고친다)
+ *  - 케이블 계열: 같은 도체 재질의 22.9kV 계열로. 고정 굵기·최소 굵기는 가장 가까운 굵기로.
+ * 22.9kV 인 안은 그대로다.
  */
-export function setMvVoltage(p, kv) {
-  const to = Number(kv);
-  if (!(to > 0)) return p;
-  const from = Number(p.mv.voltageKv) > 0 ? Number(p.mv.voltageKv) : DEFAULT_PARAMS.mv.voltageKv;
-  if (Math.abs(from - to) > 1e-9 && Number(p.mv.feederMaxMva) > 0) p.mv.feederMaxMva = Math.round(((p.mv.feederMaxMva * to) / from) * 10) / 10;
-  p.mv.voltageKv = to;
+function pinMvVoltage(p) {
+  const from = Number(p.mv.voltageKv);
+  if (from > 0 && Math.abs(from - MV_KV) > 1e-9) {
+    const [lo, hi] = LIMITS['mv.feederMaxMva'];
+    p.mv.feederMaxMva = clampNum(Math.round(((p.mv.feederMaxMva * MV_KV) / from) * 10) / 10, lo, hi, DEFAULT_PARAMS.mv.feederMaxMva);
+  }
+  p.mv.voltageKv = MV_KV;
   const c = p.cables.mv;
-  const id = mvFamilyFor(c.family, to);
+  const id = mvFamilyFor(c.family);
   if (id !== c.family) {
     const fam = CABLE_FAMILIES[id];
     const sizes = fam.sizes.map((z) => z.s);
@@ -406,7 +399,6 @@ export function setMvVoltage(p, kv) {
     c.minSize = near(Number(c.minSize) || sizes[0]);
     if (!fam.installs[c.install]) c.install = Object.keys(fam.installs)[0];
   }
-  return p;
 }
 
 /** 부지 형상 예시. 기본 배치 밀도에서 약 100 MWp 가 들어가는 크기(m). */

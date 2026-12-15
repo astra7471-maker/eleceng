@@ -3,7 +3,7 @@
 import { CABLE_CATEGORIES, familyOf } from '../engine/index.js';
 import { stationName } from './mapview.js';
 
-/** 회로별 케이블 스케줄. 저압·DC 간선은 기기마다, 내부망(22.9kV·33kV)은 구간마다, DC 스트링은 기기별 요약. */
+/** 회로별 케이블 스케줄. 저압·DC 간선은 기기마다, 내부망(22.9kV)은 구간마다, DC 스트링은 기기별 요약. */
 export function scheduleRows(r) {
   const p = r.params;
   const col = r.collector;

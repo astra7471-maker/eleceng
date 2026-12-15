@@ -631,64 +631,6 @@ input[type='range'] {
   font-size: 12px;
   min-height: 1em;
 }
-/* 내부망 전압만 바꿨을 때의 차이 (22.9kV ↔ 33kV) */
-.f-cmp {
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ink-2);
-  transition: opacity 0.15s;
-}
-.f-cmp:empty {
-  display: none;
-}
-.f-cmp.stale {
-  opacity: 0.55;
-}
-.f-cmp-h {
-  color: var(--ink);
-}
-.f-cmp ul {
-  list-style: none;
-  margin: 4px 0 0;
-  padding: 0;
-}
-.f-cmp li {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  font-variant-numeric: tabular-nums;
-}
-.f-cmp li .k {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.f-cmp li .v {
-  white-space: nowrap;
-  color: var(--ink);
-}
-.f-cmp .d {
-  min-width: 4.2ch;
-  text-align: right;
-  white-space: nowrap;
-  color: var(--ink-3);
-}
-.f-cmp-h .d {
-  min-width: 0;
-}
-.f-cmp .d.dn,
-.f-cmp .d.up {
-  color: var(--ink);
-  font-weight: 600;
-}
-.f-cmp-n {
-  margin-top: 5px;
-  padding-top: 5px;
-  border-top: 1px solid var(--line);
-  color: var(--ink-2);
-}
 .f-custom {
   display: flex;
   flex-direction: column;

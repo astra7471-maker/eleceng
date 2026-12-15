@@ -93,7 +93,7 @@ try {
     freePitch: !document.getElementById('f-layout-rowPitch').disabled,
     stored: Object.keys(localStorage).filter((k) => k.startsWith('pv-cable-planner')),
   }));
-  check(ui.names.length === 4 && ui.names.every((n) => n.startsWith('배선안 ')), `기본 배선안 4개가 만들어짐 (${ui.names[0]})`);
+  check(ui.names.length === 3 && ui.names.every((n) => n.startsWith('배선안 ') && !/33kV/.test(n)), `기본 배선안 3개가 만들어짐 (${ui.names[0]})`);
   check(ui.dc.every((v) => v === 60), '모든 안의 설비용량이 바깥 프로그램 값(60 MW)');
   check(ui.stations.every((v) => v === Math.ceil(60000 / 6600)), `수배전반 수가 스테이션 용량에서 잡힘 (${ui.stations[0]}대)`);
   check(ui.cu === 20000, '금속 단가가 단가표 기준값을 따름');
@@ -163,10 +163,10 @@ try {
   const res2 = await a.page.evaluate(() => window.last('result'));
   check(res2.export.counts.stations === 12, '수배전반 수를 바꾸면 새 결과가 나감');
   await a.frame.click('#scn-acts .scn-act:has-text("복제")');
-  await a.frame.waitForFunction(() => window.__pv.state.scenarios.length === 5);
+  await a.frame.waitForFunction(() => window.__pv.state.scenarios.length === 4);
   await a.page.waitForTimeout(700);
   const saved = await a.page.evaluate(() => window.last('state').state);
-  check(saved.scenarios.length === 5 && saved.scenarios[4].params.station.count === 12, '복제한 안까지 상태 알림에 들어 있음');
+  check(saved.scenarios.length === 4 && saved.scenarios[3].params.station.count === 12, '복제한 안까지 상태 알림에 들어 있음');
 
   // 설계 조건이 바뀌면(바깥에서 용량을 80 MW 로) 모든 안이 따라간다
   const nRes = await a.page.evaluate(() => window.count('result'));
@@ -333,16 +333,38 @@ try {
   const b = await openHost();
   await b.page.evaluate(([state, design]) => window.send('init', { state, design, prices: null }), [keep, { ...DESIGN, dcMWp: 80 }]);
   await b.frame.waitForSelector('.kpi', { timeout: 20000 });
-  const back = await b.frame.evaluate(() => ({ n: window.__pv.state.scenarios.length, active: window.__pv.state.activeId, name: window.__pv.state.scenarios[4].params.name, st: window.__pv.state.scenarios[4].params.station.count, tab: window.__pv.state.tab }));
-  check(back.n === 5 && back.active === keep.activeId && back.st === 12, `저장 상태가 되살아남 (${back.name}, 수배전반 ${back.st}대)`);
+  const back = await b.frame.evaluate(() => ({ n: window.__pv.state.scenarios.length, active: window.__pv.state.activeId, name: window.__pv.state.scenarios[3].params.name, st: window.__pv.state.scenarios[3].params.station.count, tab: window.__pv.state.tab }));
+  check(back.n === 4 && back.active === keep.activeId && back.st === 12, `저장 상태가 되살아남 (${back.name}, 수배전반 ${back.st}대)`);
   check(back.tab === 'cables', '보던 탭도 되살아남');
   await b.ctx.close();
+
+  // ── 2-b. 33kV 내부망이 있던 때 저장해 둔 상태: 33kV 배선안은 빠지고 나머지는 22.9kV 로 계산된다 ──
+  const b2 = await openHost();
+  const old = JSON.parse(JSON.stringify(keep));
+  old.seedRev = 2;
+  const d33 = JSON.parse(JSON.stringify(old.scenarios[0]));
+  Object.assign(d33, { id: 'd33' });
+  Object.assign(d33.params, { name: '배선안 D · 33kV 내부망' });
+  Object.assign(d33.params.mv, { voltageKv: 33, feederMaxMva: 21.6 });
+  Object.assign(d33.params.cables.mv, { family: 'mv33-cu', size: 300, minSize: 50 });
+  d33.params.econ.equip33Pct = 15;
+  old.scenarios.push(d33);
+  old.activeId = 'd33';
+  old.opt = { ...(old.opt || {}), sel: { ...((old.opt || {}).sel || {}), voltage: [22.9, 33] } };
+  await b2.page.evaluate(([state, design]) => window.send('init', { state, design, prices: null }), [old, { ...DESIGN, dcMWp: 80 }]);
+  await b2.frame.waitForSelector('.kpi', { timeout: 20000 });
+  await b2.page.waitForFunction(() => window.count('result') > 0, null, { timeout: 20000 });
+  const m = await b2.frame.evaluate(() => ({ names: window.__pv.state.scenarios.map((sc) => sc.params.name), active: window.__pv.state.activeId, first: window.__pv.state.scenarios[0].id, kv: window.__pv.state.scenarios.map((sc) => sc.params.mv.voltageKv), text: document.body.innerText }));
+  const mx = (await b2.page.evaluate(() => window.last('result'))).export;
+  check(m.names.length === 4 && !m.names.some((n) => /33kV/.test(n)) && m.active === m.first && m.kv.every((v) => v === 22.9), `예전 33kV 배선안은 빠지고 첫 배선안이 열림 (${m.names.join(' / ')})`);
+  check(mx.mv.kv === 22.9 && !('equipPct' in mx.mv) && mx.cables.filter((c) => c.cat === 'mv').every((c) => /^mv-(cu|al)$/.test(c.family)) && !/33kV/.test(m.text), '내보내는 결과와 화면에 33kV 가 없음');
+  await b2.ctx.close();
 
   // ── 3. 바깥 프로그램이 답하지 않는 경우: 기본 배선안으로 시작한다 ──
   const c = await openHost();
   await c.frame.waitForSelector('.kpi', { timeout: 20000 });
   const alone = await c.frame.evaluate(() => ({ n: window.__pv.state.scenarios.length, locked: document.getElementById('f-layout-dcMWp').disabled, note: document.getElementById('host-note').textContent, theme: document.documentElement.dataset.theme || '' }));
-  check(alone.n === 4 && !alone.locked && /추정식/.test(alone.note) && alone.theme === '', '답이 없으면 기본 배선안으로 시작하고 입력을 잠그지 않음(바탕은 운영체제 설정)');
+  check(alone.n === 3 && !alone.locked && /추정식/.test(alone.note) && alone.theme === '', '답이 없으면 기본 배선안으로 시작하고 입력을 잠그지 않음(바탕은 운영체제 설정)');
   await c.ctx.close();
 } finally {
   await browser.close();
