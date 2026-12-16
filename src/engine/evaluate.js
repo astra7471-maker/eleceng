@@ -1,6 +1,7 @@
 // 시나리오 하나를 끝까지 계산한다.
 // 배치 → 스트링 묶음 → 현장 기기 → 수배전반 → 케이블 경로 → 트렌치 점유 → 굵기 → 물량·손실·비용
 
+import { BUS_MAX_A } from './apart.js';
 import { buildLayout } from './layout.js';
 import { buildGroups, stringsPerDevice } from './grouping.js';
 import { buildAnchors, placeStations } from './stations.js';
@@ -21,6 +22,7 @@ import {
   priceBookEntry,
   resistanceAt,
   shortCircuitMinSize,
+  sizeChain,
   sizeCircuit,
   trenchBanks,
   unitPrice,
@@ -564,7 +566,8 @@ export function evaluate(input, cache = null) {
     return { r, fi, total, nSeg, openAt, segs };
   });
 
-  // 2) 구간별 굵기. 허용 전압강하를 (전류 × 길이) 비율로 구간에 나눠 준다.
+  // 2) 구간별 굵기. 한 줄로 이어진 피더는 끝까지의 전압강하 합으로 한도를 지킨다.
+  //    루프(어느 쪽이 끊겨도 버텨야 한다)와 한 굵기로 통일하는 피더는 허용 전압강하를 (전류 × 길이) 비율로 구간에 나눠 준다.
   const feeders = [];
   const mvSegs = [];
   let mvVdMax = 0;
@@ -573,6 +576,7 @@ export function evaluate(input, cache = null) {
     const { segs } = F;
     const basisA = (g) => kvaToA(closed ? g.kvaDesign : g.kvaOp);
     const moment = segs.reduce((sum, g) => sum + basisA(g) * g.oneWay, 0) || 1;
+    const chain = !closed && MV.spec.taper && MV.spec.mode !== 'fixed' && segs.length > 1;
     let picks = segs.map((g) => {
       let crowd = 1;
       for (let q = 1; q < g.pathNodes.length; q++) {
@@ -584,9 +588,12 @@ export function evaluate(input, cache = null) {
       const share = (basisA(g) * g.oneWay) / moment;
       g.spec = { ...MV.spec, minSize: mvMinSize, derate: MV.spec.derate * g.gf, vdLimit: Math.max(1e-9, MV.spec.vdLimit * share) };
       g.c = { I: basisA(g), Idesign: kvaToA(g.kvaDesign) * (MV.spec.margin || 1), L: g.oneWay, V: Vmv, kind: 'ac3', pf: p.mv.pf };
-      return sizeCircuit(g.c, MV.fam, g.spec, MV.ctx);
+      return chain ? null : sizeCircuit(g.c, MV.fam, g.spec, MV.ctx);
     });
-    if (!MV.spec.taper && picks.length) {
+    if (chain) {
+      picks = sizeChain(segs, MV.fam, MV.ctx, MV.spec.vdLimit);
+      segs.forEach((g, k) => (g.spec.vdLimit = picks[k].vdPct)); // 뒤에서 굵기 종류를 줄일 때도 이 구간의 전압강하가 지금보다 커지지 않게 한다
+    } else if (!MV.spec.taper && picks.length) {
       const top = picks.reduce((a, b) => (b.s * b.n > a.s * a.n ? b : a));
       picks = picks.map(() => top);
     }
@@ -737,8 +744,8 @@ export function evaluate(input, cache = null) {
   }
   if (!isCentral) {
     const worst = stations.reduce((m, S) => Math.max(m, (S.kva * 1000) / (Math.sqrt(3) * p.inverter.acVoltage)), 0);
-    if (worst > 6300) {
-      warnings.push({ level: 'warn', text: `수배전반 1대의 저압 모선 전류가 최대 ${Math.round(worst).toLocaleString()} A 입니다. 저압 차단기(ACB 6,300 A) 한도를 넘으므로 변압기·저압반을 나눠야 합니다.` });
+    if (worst > BUS_MAX_A) {
+      warnings.push({ level: 'warn', text: `수배전반 1대의 저압 모선 전류가 최대 ${Math.round(worst).toLocaleString()} A 입니다. 저압 차단기(ACB ${BUS_MAX_A.toLocaleString()} A) 한도를 넘으므로 변압기·저압반을 나눠야 합니다.` });
     }
   }
   if (grp.auto && trench.maxLines >= 4) {

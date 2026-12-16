@@ -1,6 +1,6 @@
 // 입력 패널 정의. 각 항목의 path 는 시나리오 파라미터의 경로다.
 
-import { CABLE_FAMILIES, drawingMode, familiesFor, familyOf, mvName, parcelMode } from '../engine/index.js';
+import { CABLE_FAMILIES, drawingMode, familiesFor, familyOf, isApart, mvName, parcelMode } from '../engine/index.js';
 import { num } from './dom.js';
 
 const isCentral = (p) => p.inverter.type === 'central';
@@ -9,6 +9,8 @@ const splitSite = (p) => p.station.plants > 0 && p.site.mode !== 'polygon' && !d
 // 도면에서 읽은 배치가 아닐 때만 보이는 항목(구조물의 자리와 크기를 여기서 정하는 값들)
 const generated = (p) => !drawingMode(p);
 const atStation = (p) => !isCentral(p) && p.inverter.placement === 'station';
+// 떨어진 구역이 여럿인 도면 배치: 수배전반을 구역에 맞춰 나누므로 크기를 고르게 맞추는 값은 쓰지 않는다
+const apart = (p, r) => !!r && isApart(p, r.site.drawing);
 const kvOf = (p) => mvName(p.mv.voltageKv);
 const feederAmps = (p) => (p.mv.feederMaxMva * 1000) / (Math.sqrt(3) * p.mv.voltageKv);
 
@@ -202,7 +204,16 @@ export const SECTIONS = [
     fields: [
       { path: 'station.count', label: '수배전반(변압기) 수', unit: '대', step: 1, range: [1, 80] },
       { type: 'readout', text: (p, r) => `1대 평균 ${num(r.totals.stationKva / 1000, 2)} MVA · 최대 ${num(r.totals.stationKvaMax / 1000, 2)} MVA · 기기 ${num(r.totals.nDevices / Math.max(1, r.totals.nStations), 1)}대씩` },
-      { path: 'station.balanceTol', label: '용량 편차 허용', unit: '%', step: 5, hint: '0 이면 모든 수배전반에 같은 수의 기기를 물립니다. 값을 키우면 가까운 기기끼리 묶기 쉬워져 저압 케이블이 줄어듭니다.' },
+      {
+        type: 'readout',
+        show: apart,
+        text: (p, r) => {
+          const fit = p.station.fit;
+          const n = fit && fit.key === r.site.drawing.key ? fit.n : 0;
+          return `떨어진 구역 ${num(r.site.drawing.zones)}곳에 맞춰 나눔(크기가 서로 다름)${n ? ` · 도면을 넣을 때 총비용이 가장 낮던 대수 ${num(n)}대` : ''}`;
+        },
+      },
+      { path: 'station.balanceTol', label: '용량 편차 허용', unit: '%', step: 5, show: (p, r) => !apart(p, r), hint: '0 이면 모든 수배전반에 같은 수의 기기를 물립니다. 값을 키우면 가까운 기기끼리 묶기 쉬워져 저압 케이블이 줄어듭니다.' },
       { path: 'station.lvAtStation', label: '인버터~변압기 저압 길이', unit: 'm', step: 1, show: atStation },
       { type: 'custom', id: 'stationOverrides' },
     ],

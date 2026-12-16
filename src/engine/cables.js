@@ -338,6 +338,38 @@ export function shortCircuitMinSize(material, kA, sec) {
   return (kA * 1000 * Math.sqrt(sec)) / k;
 }
 
+/** 회로 하나를 굵기 sz, 병렬 n 조로 깔았을 때의 허용전류·전압강하·손실·케이블비 */
+function circuitOption(c, fam, spec, ctx, sz, n) {
+  const perf = circuitPerformance(c, fam, sz, n, ctx.tempC);
+  const amp = ampacityOf(sz, spec.install) * spec.derate * n * parallelFactor(n);
+  const price = ctx.price(sz.s);
+  return {
+    s: sz.s,
+    n,
+    amp,
+    vdPct: perf.vdPct,
+    lossW: perf.lossW,
+    okAmp: amp >= c.Idesign - 1e-9,
+    okVd: perf.vdPct <= spec.vdLimit + 1e-9,
+    unitPrice: price,
+    cost: price * n * (c.kind === 'dc' ? 2 : 3) * c.L,
+  };
+}
+
+/** 조건(최소 굵기 · 표준 굵기 · 병렬 한도)에 맞는 굵기와 병렬 수의 조합. 병렬 수가 적은 쪽, 그 안에서 가는 쪽부터 */
+function* circuitOptions(c, fam, spec, ctx) {
+  const maxN = Math.max(1, spec.maxParallel | 0);
+  const parMin = PARALLEL_MIN_SIZE[fam.material] || 50;
+  for (let n = 1; n <= maxN; n++) {
+    for (const sz of fam.sizes) {
+      if (sz.s < spec.minSize - 1e-9) continue;
+      if (spec.stdOnly && !sz.std) continue;
+      if (n > 1 && sz.s < parMin) continue;
+      yield circuitOption(c, fam, spec, ctx, sz, n);
+    }
+  }
+}
+
 /**
  * 굵기 선정.
  *  - min  : 허용전류와 전압강하를 만족하는 가장 가는 굵기. 한 조로 안 될 때만 병렬 수를 늘린다.
@@ -348,33 +380,15 @@ export function shortCircuitMinSize(material, kA, sec) {
  * @param ctx {{tempC:number, price:(s:number)=>number, lossValue:number}}  lossValue = 피크 손실 1 W 의 현재가치 (원)
  */
 export function sizeCircuit(c, fam, spec, ctx) {
-  const conductors = c.kind === 'dc' ? 2 : 3;
-  const maxN = Math.max(1, spec.maxParallel | 0);
-  const parMin = PARALLEL_MIN_SIZE[fam.material] || 50;
-  const evalOne = (sz, n) => {
-    const perf = circuitPerformance(c, fam, sz, n, ctx.tempC);
-    const amp = ampacityOf(sz, spec.install) * spec.derate * n * parallelFactor(n);
-    const price = ctx.price(sz.s);
-    return {
-      s: sz.s,
-      n,
-      amp,
-      vdPct: perf.vdPct,
-      lossW: perf.lossW,
-      okAmp: amp >= c.Idesign - 1e-9,
-      okVd: perf.vdPct <= spec.vdLimit + 1e-9,
-      unitPrice: price,
-      cost: price * n * conductors * c.L,
-    };
-  };
   const better = (e, cur) => !cur || e.okAmp > cur.okAmp || (e.okAmp === cur.okAmp && e.vdPct < cur.vdPct);
 
   if (spec.mode === 'fixed') {
     const sz = fam.sizes.find((z) => z.s >= spec.size - 1e-9) || fam.sizes[fam.sizes.length - 1];
+    const maxN = Math.max(1, spec.maxParallel | 0);
     let pick = null;
     for (let n = 1; n <= maxN; n++) {
-      if (n > 1 && sz.s < parMin) break;
-      const e = evalOne(sz, n);
+      if (n > 1 && sz.s < (PARALLEL_MIN_SIZE[fam.material] || 50)) break;
+      const e = circuitOption(c, fam, spec, ctx, sz, n);
       if (e.okAmp && e.okVd) return e;
       if (better(e, pick)) pick = e;
     }
@@ -385,25 +399,79 @@ export function sizeCircuit(c, fam, spec, ctx) {
   let best = null;
   let bestScore = Infinity;
   let fallback = null;
-  for (let n = 1; n <= maxN; n++) {
-    for (const sz of fam.sizes) {
-      if (sz.s < spec.minSize - 1e-9) continue;
-      if (spec.stdOnly && !sz.std) continue;
-      if (n > 1 && sz.s < parMin) continue;
-      const e = evalOne(sz, n);
-      if (e.okAmp && e.okVd) {
-        if (!econ) return e; // 병렬 수가 적은 쪽, 그 안에서 가는 쪽부터 보므로 처음 만족하는 것이 답
-        const score = e.cost * (1 + 0.1 * (n - 1)) + e.lossW * ctx.lossValue;
-        if (score < bestScore - 1e-9) {
-          bestScore = score;
-          best = e;
-        }
-      } else if (better(e, fallback)) {
-        fallback = e;
+  for (const e of circuitOptions(c, fam, spec, ctx)) {
+    if (e.okAmp && e.okVd) {
+      if (!econ) return e; // 병렬 수가 적은 쪽, 그 안에서 가는 쪽부터 보므로 처음 만족하는 것이 답
+      const score = e.cost * (1 + 0.1 * (e.n - 1)) + e.lossW * ctx.lossValue;
+      if (score < bestScore - 1e-9) {
+        bestScore = score;
+        best = e;
       }
+    } else if (better(e, fallback)) {
+      fallback = e;
     }
   }
-  return best || fallback || evalOne(fam.sizes[fam.sizes.length - 1], 1);
+  return best || fallback || circuitOption(c, fam, spec, ctx, fam.sizes[fam.sizes.length - 1], 1);
+}
+
+const CHAIN_KEEP = 800; // 구간마다 남겨 두는 조합 수의 한도
+
+/**
+ * 한 줄로 이어진 회로들(피더의 구간들)의 굵기를 함께 고른다. 전압강하 한도는 구간마다가 아니라 줄 끝까지의 합으로 지킨다.
+ * 구간마다 허용전류에 맞는 것 가운데 가장 나은 것(min: 가장 싼 것, econ: 케이블비 + 손실비가 가장 작은 것)을 쓰고,
+ * 그 합이 한도를 넘으면 한도 안에서 줄 전체가 가장 싼 조합을 찾는다.
+ * @param list {{ c:object, spec:object }[]} 구간마다의 회로와 설정(sizeCircuit 과 같은 모양)
+ * @param vdLimit 줄 전체의 전압강하 한도 (%)
+ */
+export function sizeChain(list, fam, ctx, vdLimit) {
+  const front = (all) => {
+    all.sort((a, b) => a.score - b.score || b.vd - a.vd); // 값이 같으면 가는 쪽부터
+    const out = [];
+    for (const o of all) if (!out.length || o.vd < out[out.length - 1].vd - 1e-12) out.push(o); // 더 비싼데 전압강하도 큰 것은 볼 것이 없다
+    return out;
+  };
+  const rows = list.map(({ c, spec }) => {
+    const fit = Array.from(circuitOptions(c, fam, spec, ctx)).filter((e) => e.okAmp);
+    if (fit.length) {
+      // min: 조 수는 허용전류에 필요한 만큼만 쓰고, 굵기로 안 될 때만 늘린다. econ: sizeCircuit 처럼 한 조 늘 때마다 1할을 더 친다
+      const n0 = Math.min(...fit.map((e) => e.n));
+      const score = spec.mode === 'econ' ? (e) => e.cost * (1 + 0.1 * (e.n - 1)) + e.lossW * ctx.lossValue : (e) => e.cost * 100 ** (e.n - n0);
+      return front(fit.map((e) => ({ e, vd: e.vdPct, score: score(e) })));
+    }
+    const e = sizeCircuit(c, fam, spec, ctx);
+    return [{ e, vd: e.vdPct, score: 0 }];
+  });
+  const sumVd = (at) => rows.reduce((sum, row) => sum + at(row).vd, 0);
+  const done = (picks) => {
+    const ok = picks.reduce((sum, o) => sum + o.vd, 0) <= vdLimit + 1e-9;
+    return picks.map((o) => ({ ...o.e, okVd: ok }));
+  };
+  const first = (row) => row[0];
+  const last = (row) => row[row.length - 1];
+  if (sumVd(first) <= vdLimit + 1e-9) return done(rows.map(first));
+  let rest = sumVd(last);
+  if (rest > vdLimit + 1e-9) return done(rows.map(last)); // 다 굵게 해도 한도를 넘는다
+  let best = [{ vd: 0, score: 0, from: null, o: null }];
+  for (const row of rows) {
+    rest -= last(row).vd; // 남은 구간을 다 굵게 했을 때의 전압강하
+    const all = [];
+    for (const b of best) for (const o of row) if (b.vd + o.vd + rest <= vdLimit + 1e-9) all.push({ vd: b.vd + o.vd, score: b.score + o.score, from: b, o });
+    best = front(all);
+    if (best.length > CHAIN_KEEP) {
+      // 조합이 너무 많으면 전압강하가 거의 같은 것끼리는 가장 싼 하나만 남긴다
+      const step = (best[0].vd - last(best).vd) / CHAIN_KEEP;
+      let bin = null;
+      best = best.filter((o, i) => {
+        const k = Math.floor(o.vd / step);
+        const keep = k !== bin || i === best.length - 1;
+        bin = k;
+        return keep;
+      });
+    }
+  }
+  const picks = [];
+  for (let b = best[0]; b.from; b = b.from) picks.unshift(b.o);
+  return done(picks);
 }
 
 /** 손실 1 W(피크 기준)가 사업 기간 동안 만드는 비용의 현재가치 (원/W) */

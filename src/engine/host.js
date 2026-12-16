@@ -3,9 +3,11 @@
 //  - 주는 것: 계산 결과를 견적 항목으로 옮기기 좋게 정리한 물량 요약
 // 화면이나 통신 방식과는 무관한 순수 함수만 둔다.
 
+import { cheapestCount, isApart, withinLimits } from './apart.js';
 import { CABLE_CATEGORIES, CABLE_FAMILIES, familyOf, mvName } from './cables.js';
 import { clone } from './defaults.js';
 import { hasDrawing } from './drawing.js';
+import { evaluate } from './evaluate.js';
 import { tableDims } from './layout.js';
 
 /** 견적기가 정하는 값이라, 내장 화면에서는 고치지 못하게 잠그는 설계 변수 */
@@ -116,6 +118,14 @@ export function pitchForGcr(p, gcr) {
   return Math.min(40, Math.max(2, Math.round((slant / gcr) * 100) / 100));
 }
 
+/** 견적기의 스테이션 용량에서 잡는 수배전반 수(용량을 주지 않았으면 0) */
+function seedCount(p, hd) {
+  const mva = pos(hd.stationMva);
+  if (!mva) return 0;
+  const acKw = (p.layout.dcMWp * 1000) / (p.inverter.dcAcRatio || 1);
+  return Math.max(1, Math.ceil(acKw / (mva * 1000) - 1e-9));
+}
+
 /**
  * 견적기의 설계 조건을 시나리오에 반영한다(시나리오를 직접 고친다).
  * @param p 시나리오 파라미터
@@ -141,6 +151,8 @@ export function applyHostDesign(p, hd, opts = {}) {
   const drawingOf = () => (p.site.mode === 'drawing' ? p.site.drawing : '');
   const drawWas = drawingOf();
   const dcWas = p.layout.dcMWp;
+  const typeWas = p.inverter.type;
+  const countWas = p.inverter.count;
   if (hd.drawing !== undefined) {
     if (typeof hd.drawing === 'string' && hasDrawing(hd.drawing)) {
       if (p.site.mode !== 'drawing') p.site.back = p.site.mode === 'polygon' ? 'polygon' : '';
@@ -221,6 +233,7 @@ export function applyHostDesign(p, hd, opts = {}) {
       if (p.station.plants !== n || p.station.count !== n) p.station.overrides = {};
       p.station.plants = n;
       p.station.count = n;
+      p.station.fit = null;
       reseed = false;
     } else if (p.station.plants > 0) {
       p.station.plants = 0;
@@ -231,7 +244,17 @@ export function applyHostDesign(p, hd, opts = {}) {
 
   // 도면을 넣거나 빼면서 용량도 함께 달라졌으면(다른 크기의 단지가 된 것) 수배전반 수를 새 용량에 맞춰 다시 잡는다.
   // 용량이 그대로면 골라 둔 수를 지킨다
-  if (drawingOf() !== drawWas && dcWas > 0 && Math.abs(p.layout.dcMWp / dcWas - 1) > 0.1 && !(p.station.plants > 0)) reseed = true;
+  const much = (now, was) => was > 0 && Math.abs(now / was - 1) > 0.1;
+  if (drawingOf() !== drawWas && much(p.layout.dcMWp, dcWas) && !(p.station.plants > 0)) reseed = true;
+
+  // 떨어진 구역이 여럿인 도면에 맞춰 잡아 둔 대수(station.fit → fitStations)는 그 도면에서만 맞는다.
+  //  - 그 도면을 빼거나 다른 도면으로 바꾸면 잡기 전 대수로 되돌린다(용량도 크게 달라졌으면 위에서 정한 대로 스테이션 용량에서 새로 잡는다)
+  //  - 같은 도면이어도 용량이나 기기 수가 크게 달라졌으면 다시 찾게 한다(손으로 고친 대수는 그대로 둔다)
+  const fit = p.station.fit;
+  if (fit && hd.drawing !== undefined && hd.drawing !== fit.key) {
+    p.station.fit = null;
+    if (fit.n > 0 && !(p.station.plants > 0)) p.station.count = fit.was || p.station.count;
+  } else if (fit && fit.n > 0 && fit.n === p.station.count && (p.inverter.type !== typeWas || much(p.layout.dcMWp, dcWas) || much(p.inverter.count, countWas))) p.station.fit = null;
 
   const changed = before !== snap();
   if (changed) p.station.overrides = {};
@@ -244,14 +267,47 @@ export function applyHostDesign(p, hd, opts = {}) {
     slackChanged = true;
   }
 
-  if (reseed) {
-    const mva = pos(hd.stationMva);
-    if (mva) {
-      const acKw = (p.layout.dcMWp * 1000) / (p.inverter.dcAcRatio || 1);
-      p.station.count = Math.max(1, Math.ceil(acKw / (mva * 1000) - 1e-9));
-    }
-  }
+  if (reseed) p.station.count = seedCount(p, hd) || p.station.count;
   return changed || slackChanged;
+}
+
+/**
+ * 떨어진 구역이 여럿인 도면 배치에서 수배전반 수를 총비용이 가장 낮은 대수로 잡는다(시나리오를 직접 고친다).
+ * 용량만으로 잡은 대수는 그런 도면에서 크게 빗나간다(한 대로 먼 구역까지 저압 케이블을 끌게 된다).
+ * 도면마다 한 번만 잡고 station.fit 에 적어 둔다. 그 뒤에 손으로 고친 대수는 건드리지 않는다.
+ * @param opts {{ cache?: object, until?: number, from?: number, again?: boolean }}
+ *   until: 이 시각(ms)이 지나면 그때까지 찾은 대수를 쓴다 · from: 찾기 시작할 대수(없으면 지금 대수) · again: 이미 잡은 도면이어도 다시 찾는다
+ * @returns {number} 새로 잡은 대수. 잡을 일이 없었으면 0
+ */
+export function fitStations(p, { cache = {}, until = Infinity, from = 0, again = false } = {}) {
+  const st = p.station;
+  const key = p.site.mode === 'drawing' ? p.site.drawing : '';
+  if (!key || st.plants > 0 || (st.fit && st.fit.key === key && !again)) return 0;
+  const at = (count) => evaluate({ ...p, station: { ...st, count, overrides: {} } }, cache);
+  const first = from || st.count;
+  const r = at(first);
+  if (!r.devices.length) return 0; // 스트링을 하나도 채우지 못한 배치: 값을 고친 뒤에 잡는다
+  if (!isApart(p, r.site.drawing)) {
+    st.fit = { key, n: 0, was: 0 }; // 이어진 한 곳이면 대수를 건드리지 않는다
+    return 0;
+  }
+  const run = (n) => {
+    const q = n === first ? r : at(n);
+    return { total: q.cost.total, ok: withinLimits(q) };
+  };
+  const { n } = cheapestCount(run, first, { max: Math.min(80, r.devices.length), until });
+  const was = st.fit && st.fit.key === key && st.fit.was ? st.fit.was : st.count;
+  if (n !== st.count) Object.assign(st, { count: n, overrides: {} });
+  st.fit = { key, n, was };
+  return n;
+}
+
+/**
+ * 대수를 총비용으로 잡는 일(fitStations)이 없던 때 저장한 안을 열 때 쓴다. 도면을 쓰는 안인데 수배전반 수가
+ * 스테이션 용량에서 잡은 수와 다르면 손으로 고친 것으로 보고, 그 수를 건드리지 않게 적어 둔다.
+ */
+export function keepStations(p, hd) {
+  if (p.site.mode === 'drawing' && !p.station.fit && p.station.count !== seedCount(p, hd || {})) p.station.fit = { key: p.site.drawing, n: 0, was: 0 };
 }
 
 /**
@@ -386,6 +442,8 @@ export function hostExport(r) {
       devMin: r.stations.reduce((m, S) => Math.min(m, S.devs.length), r.stations.length ? Infinity : 0),
       devMax: r.stations.reduce((m, S) => Math.max(m, S.devs.length), 0),
       plants: p.station.plants,
+      // 떨어진 구역에 맞춰 나눠 크기가 서로 다르다(1기 용량을 가장 큰 값이 아니라 평균으로 잡아야 합계가 맞는다). 그런 배치가 아니면 적지 않는다
+      ...(isApart(p, dw) ? { apart: true } : {}),
     },
     trench: { totalM: r.trench.total, routeM: r.trench.route, lvM: r.trench.lv, mvM: r.trench.mv, maxLines: r.trench.maxLines },
     cables,

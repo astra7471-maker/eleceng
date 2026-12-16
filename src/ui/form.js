@@ -53,7 +53,7 @@ export function buildForm(root, sections, ctx) {
       // 보일 조건이 있는 특수 항목: 항목이 스스로 숨기도 하므로(hidden) 겉에 한 겹을 씌워 그 겹을 숨긴다
       const box = h('div', { class: 'f-custom' }, c.el);
       syncers.push(() => {
-        box.hidden = !f.show(ctx.params());
+        box.hidden = !f.show(ctx.params(), ctx.result());
         c.sync();
       });
       return box;
@@ -63,7 +63,7 @@ export function buildForm(root, sections, ctx) {
       if (f.show || typeof f.label === 'function') {
         syncers.push(() => {
           if (typeof f.label === 'function') el.textContent = safe(() => f.label(ctx.params()));
-          if (f.show) el.hidden = !f.show(ctx.params());
+          if (f.show) el.hidden = !f.show(ctx.params(), ctx.result());
         });
       }
       return el;
@@ -73,7 +73,7 @@ export function buildForm(root, sections, ctx) {
       syncers.push(() => {
         const r = ctx.result();
         el.textContent = r ? safe(() => f.text(ctx.params(), r)) : '';
-        if (f.show) el.hidden = !f.show(ctx.params());
+        if (f.show) el.hidden = !f.show(ctx.params(), ctx.result());
       });
       return el;
     }
@@ -170,7 +170,7 @@ export function buildForm(root, sections, ctx) {
     let lockMsg = null;
     syncers.push(() => {
       setLabel();
-      if (f.show) wrap.hidden = !f.show(ctx.params());
+      if (f.show) wrap.hidden = !f.show(ctx.params(), ctx.result());
       sync();
       // 바깥에서 정하는 값이면 입력을 잠그고 이유를 보여 준다
       const msg = ctx.locked ? ctx.locked(f.path) || '' : '';

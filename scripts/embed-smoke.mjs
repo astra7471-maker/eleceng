@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { DEFAULT_PARAMS, applyHostDesign, clone, fitStations, registerDrawing } from '../src/engine/index.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -472,6 +473,84 @@ try {
   const againD = (await e2.page.evaluate(() => window.last('result'))).export;
   check(againD.site.mode === 'drawing' && againD.site.drawing.key === planB.key && (await e2.page.evaluate(() => window.count('need'))) === 0, '저장 상태와 도면을 함께 주면 도면 배치 그대로 열림');
   await e2.ctx.close();
+
+  // ── 5. 떨어진 구역이 여럿인 도면: 수배전반을 구역에 맞춰 나누고, 대수는 안마다 총비용이 가장 낮은 대수로 시작한다 ──
+  const apartT = [];
+  for (const [x0, y0, rows, cols] of [[0, 0, 16, 5], [700, 0, 10, 4], [0, 600, 7, 3], [650, 560, 6, 2]]) {
+    for (let r = 0; r < rows; r++) for (let k = 0; k < cols; k++) apartT.push(x0 + k * 30.5, y0 + r * 9, 30, 4.5, 52, 2);
+  }
+  const planC = { v: 1, key: 'dtestC003', name: '떨어진 네 곳', t: apartT };
+  const mwC = ((apartT.length / 6) * 52 * 640) / 1e6;
+  const APART = { ...DESIGN, dcMWp: mwC, inverters: Math.floor((mwC * 1000) / 300), plants: 0, drawing: planC.key };
+  const f5 = await openHost();
+  await f5.page.evaluate((design) => window.send('init', { state: null, design, prices: null }), { ...DESIGN, drawing: '' });
+  await f5.frame.waitForSelector('.kpi', { timeout: 20000 });
+  const view5 = () => f5.frame.evaluate(() => {
+    const box = document.getElementById('sec-station');
+    const tol = document.getElementById('f-station-balanceTol');
+    return {
+      n: window.__pv.state.scenarios.map((q) => q.params.station.count),
+      fit: window.__pv.state.scenarios.map((q) => (q.params.station.fit ? q.params.station.fit.n : null)),
+      text: [...box.querySelectorAll('.f-readout')].filter((q) => !q.closest('[hidden]')).map((q) => q.textContent).join(' | '),
+      tol: !!tol && !tol.closest('[hidden]'),
+    };
+  });
+  const send5 = async (body, until) => {
+    const n = await f5.page.evaluate(() => window.count('result'));
+    await f5.page.evaluate((b) => window.send('design', b), body);
+    await f5.page.waitForFunction((k) => window.count('result') > k, n, { timeout: 20000 });
+    if (until) await f5.page.waitForFunction(until, null, { timeout: 20000 });
+    return (await f5.page.evaluate(() => window.last('result'))).export;
+  };
+  const before5 = await view5();
+  check(before5.n.every((n) => n === 10) && before5.tol && !/떨어진 구역/.test(before5.text), '도면을 넣기 전에는 스테이션 용량에서 잡은 10대이고 용량 편차 입력이 보임');
+  registerDrawing(planC);
+  const want = ['roadside', 'center', 'auto'].map((placement) => {
+    const p = clone(DEFAULT_PARAMS);
+    p.inverter.placement = placement;
+    applyHostDesign(p, APART, { seedStations: true });
+    return fitStations(p);
+  });
+  const dx5 = await send5({ design: APART, drawing: planC, refit: true });
+  const got5 = await view5();
+  check(got5.n.every((n, i) => n === want[i]) && got5.n[0] > 1 && dx5.counts.stations === got5.n[0] && dx5.station.apart === true && dx5.site.drawing.zones === 4, `도면을 넣으면 안마다 총비용이 가장 낮은 대수로 잡힘 (${got5.n.join(' · ')}대 · 구역 ${dx5.site.drawing.zones}곳)`);
+  check(got5.text.includes(`떨어진 구역 4곳에 맞춰 나눔(크기가 서로 다름) · 도면을 넣을 때 총비용이 가장 낮던 대수 ${want[0]}대`) && !got5.tol, `입력 패널에 까닭이 한 줄로 보이고 용량 편차 입력은 숨김 (${got5.text.split(' | ').find((q) => /떨어진/.test(q))})`);
+  await f5.frame.evaluate(() => document.getElementById('sec-site').removeAttribute('open'));
+  await f5.page.waitForTimeout(300);
+  await f5.page.screenshot({ path: join(root, 'dist', 'shots', '11-embed-apart.png') });
+  // 손으로 고친 대수는 설계 조건이 조금 바뀌어도 그대로 두고, 도면을 다시 넣으면 새로 잡는다
+  await f5.frame.fill('#f-station-count', '6');
+  await f5.frame.press('#f-station-count', 'Enter');
+  await f5.page.waitForFunction(() => window.last('result').export.counts.stations === 6, null, { timeout: 20000 });
+  await send5({ design: { ...APART, slack: 1.1 } });
+  const mine5 = await view5();
+  check(mine5.n[0] === 6 && mine5.n[1] === want[1] && mine5.text.includes(`총비용이 가장 낮던 대수 ${want[0]}대`), '손으로 고친 대수는 그대로 두고, 가장 낮던 대수를 알려 줌');
+  const keep5 = (await f5.page.waitForTimeout(700), await f5.page.evaluate(() => window.last('state').state));
+  await send5({ design: { ...APART, slack: 1.1 }, refit: true });
+  check((await view5()).n.every((n, i) => n === want[i]), '같은 도면을 다시 넣으면 대수를 새로 잡음');
+  // 도면을 빼면 그 도면에 맞춰 잡기 전 대수(여기서는 도면의 용량과 스테이션 용량에서 잡은 대수)로 돌아간다
+  const off5 = await send5({ design: { ...APART, drawing: '' } });
+  const gone5 = await view5();
+  check(off5.site.mode !== 'drawing' && !('apart' in off5.station) && gone5.n.every((n) => n === Math.ceil(mwC / 6.6)) && gone5.fit.every((n) => n === null) && gone5.tol, `도면을 빼면 맞춰 잡기 전의 ${Math.ceil(mwC / 6.6)}대로 돌아가고 입력이 다시 보임`);
+  await f5.ctx.close();
+  // 저장해 둔 상태로 다시 열면 고쳐 둔 대수 그대로이고, 이 규칙이 없던 때 저장한 상태면 용량에서 잡은 대수만 새로 잡는다
+  const reopen = async (state) => {
+    const q = await openHost();
+    await q.page.evaluate(([st, design, drawing]) => window.send('init', { state: st, design, prices: null, drawing }), [state, APART, planC]);
+    await q.frame.waitForSelector('.kpi', { timeout: 20000 });
+    const n = await q.frame.evaluate(() => window.__pv.state.scenarios.map((z) => z.params.station.count));
+    await q.ctx.close();
+    return n;
+  };
+  const kept5 = await reopen(keep5);
+  check(kept5[0] === 6 && kept5[1] === want[1], `다시 열어도 고쳐 둔 대수 그대로 (${kept5.join(' · ')}대)`);
+  const old5 = JSON.parse(JSON.stringify(keep5));
+  old5.scenarios.forEach((z, i) => {
+    delete z.params.station.fit;
+    z.params.station.count = i ? Math.ceil(mwC / 6.6) : 6;
+  });
+  const olds = await reopen(old5);
+  check(olds[0] === 6 && olds[1] === want[1] && olds[2] === want[2], `예전에 저장한 안은 손대지 않은 대수만 새로 잡음 (${olds.join(' · ')}대)`);
 } finally {
   await browser.close();
   rmSync(dir, { recursive: true, force: true });

@@ -60,6 +60,7 @@ export const DEFAULT_PARAMS = {
     balanceTol: 10, // 수배전반 사이 용량 편차 허용 (%)
     lvAtStation: 15, // 인버터를 수배전반 옆에 모을 때 인버터~변압기 저압 길이 (m)
     overrides: {}, // { 번호: [x, y] } 수동 위치
+    fit: null, // 떨어진 구역이 여럿인 도면에서 대수를 총비용으로 잡았으면 { key: 그 도면의 이름표, n: 그 대수, was: 잡기 전 대수 }(host.js 의 fitStations)
     // 단위 발전소로 나눈 단지: 수배전반 수 = 발전소 수이고 수배전반마다 기기 수가 같다(바깥 프로그램이 정한다). 아니면 0
     plants: 0,
   },
@@ -367,6 +368,9 @@ export function normalizeParams(input) {
   pinMvVoltage(p);
   p.v = PARAMS_VERSION;
   if (!isObj(p.station.overrides)) p.station.overrides = {};
+  const fit = p.station.fit;
+  const whole = (v) => Math.max(0, Math.round(Number(v)) || 0);
+  p.station.fit = isObj(fit) && typeof fit.key === 'string' && fit.key ? { key: fit.key, n: whole(fit.n), was: whole(fit.was) } : null;
   if (!isObj(p.cables.priceOverrides)) p.cables.priceOverrides = {};
   if (!isObj(p.cables.priceBook) || !isObj(p.cables.priceBook.items)) p.cables.priceBook = null;
   // 도면 배치는 그 자료가 등록되어 있을 때만 쓴다(없으면 자동 직사각형으로 돌아간다)

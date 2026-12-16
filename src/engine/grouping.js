@@ -4,6 +4,8 @@
 // 스트링을 순서대로 끊어 묶는다. 한 묶음이 '가로 w 테이블 × 세로 여러 행'의 뭉친
 // 덩어리가 되어 DC 스트링 케이블이 짧아진다.
 
+const LOAD_MAX = 1.25; // 떨어진 구역에 대수를 나눌 때 한 대에 걸리는 스트링이 평균의 이 배를 넘으면 몰린 것으로 본다(evaluate.js 의 경고와 같은 문턱)
+
 /** 기기 1대에 물리는 스트링 수 */
 export function stringsPerDevice(p, dims) {
   if (p.inverter.type === 'central') return Math.max(1, Math.round(p.inverter.combinerStrings));
@@ -151,10 +153,94 @@ function zoneChain(leaves, tables, stripM) {
   return chain;
 }
 
+/** 두 구조물 사이의 빈 거리(평면) */
+function tableGap(A, B) {
+  const dx = Math.max(0, Math.max(A.x0, B.x0) - Math.min(A.x1, B.x1));
+  const dy = Math.max(0, Math.abs(A.y - B.y) - (A.d + B.d) / 2);
+  return Math.hypot(dx, dy);
+}
+
+/**
+ * 함께 묶인 구역들을 이어 훑는 순서: 한 구역을 다 훑은 자리에서 가장 가까운 구역으로 넘어간다(가까운 쪽 끝에서 시작하게 방향을 뒤집는다).
+ * 어느 구역에서 시작하느냐에 따라 길이가 달라지므로 여러 곳에서 시작해 보고 가장 짧은 것을 쓴다.
+ */
+function joinChains(chains, tables) {
+  if (chains.length < 2) return chains[0] || [];
+  const at = (t) => [(tables[t].x0 + tables[t].x1) / 2, tables[t].y];
+  const ends = chains.map((c) => [at(c[0]), at(c[c.length - 1])]);
+  let best = null;
+  for (let first = 0; first < Math.min(chains.length, 40); first++) {
+    for (const side of [0, 1]) {
+      const order = [[first, side]]; // side 1: 거꾸로 훑는다
+      const used = new Set([first]);
+      let here = ends[first][1 - side];
+      let len = 0;
+      while (order.length < chains.length && !(best && len >= best.len)) {
+        let pick = null;
+        for (let i = 0; i < chains.length; i++) {
+          if (used.has(i)) continue;
+          for (const k of [0, 1]) {
+            const d = Math.hypot(here[0] - ends[i][k][0], here[1] - ends[i][k][1]);
+            if (!pick || d < pick.d) pick = { i, k, d };
+          }
+        }
+        used.add(pick.i);
+        order.push([pick.i, pick.k]);
+        here = ends[pick.i][1 - pick.k];
+        len += pick.d;
+      }
+      if (order.length === chains.length && !(best && len >= best.len)) best = { order, len };
+    }
+  }
+  return best.order.flatMap(([i, k]) => (k ? chains[i].slice().reverse() : chains[i]));
+}
+
+/**
+ * 정해진 대수 N 을 떨어진 구역들에 나눈다. 한 대씩 준 뒤 대당 스트링이 가장 많은 구역부터 한 대씩 더 준다(가장 많이 걸린 기기의 부담이 가장 작아진다).
+ * 구역이 많아 그렇게는 한 대에 몰리면(대당 평균의 LOAD_MAX 배를 넘음, 또는 대수가 구역보다 적음) 스트링이 한 대 몫에 못 미치는
+ * 구역부터 가장 가까운 구역과 묶어 기기를 함께 쓰게 하고 다시 나눈다.
+ * @param areas [{ chain: 훑는 순서의 구조물 번호, strings }]
+ * @returns [{ chain, n: 기기 수 }]
+ */
+function shareDevices(areas, N, tables) {
+  const each = areas.reduce((s, A) => s + A.strings, 0) / N;
+  let list = areas.map((A) => ({ chains: [A.chain], strings: A.strings }));
+  for (;;) {
+    const small = list.reduce((a, b) => (b.strings < a.strings ? b : a));
+    if (list.length <= N) {
+      const count = list.map(() => 1);
+      for (let rest = N - list.length; rest > 0; rest--) {
+        let most = 0;
+        for (let k = 1; k < list.length; k++) if (list[k].strings / count[k] > list[most].strings / count[most]) most = k;
+        count[most]++;
+      }
+      const load = list.reduce((m, A, k) => Math.max(m, Math.ceil(A.strings / count[k])), 0);
+      if (load <= Math.max(Math.ceil(each), LOAD_MAX * each) || small.strings >= each || list.length === 1) {
+        return list.map((A, k) => ({ chain: joinChains(A.chains, tables), n: Math.min(count[k], A.strings) }));
+      }
+    }
+    let near = null;
+    let gap = Infinity;
+    for (const B of list) {
+      if (B === small) continue;
+      for (const a of small.chains) for (const b of B.chains) for (const s of a) for (const t of b) {
+        const d = tableGap(tables[s], tables[t]);
+        if (d < gap) {
+          gap = d;
+          near = B;
+        }
+      }
+    }
+    near.chains.push(...small.chains);
+    near.strings += small.strings;
+    list = list.filter((A) => A !== small);
+  }
+}
+
 /**
  * 도면에서 읽은 배치: 구조물마다 얹힌 스트링 수(tables[t].n)가 다르고, 구획이 격자로 놓여 있지 않다.
  * 구역(떨어진 덩어리)마다 기기 수를 스트링 수에 비례해 나누고, 구역 안에서는 zoneChain 의 순서대로 고르게 끊는다.
- * 스트링이 구역을 넘나들지는 않는다(기기 수가 구역 수보다 적을 때만 이어서 끊는다).
+ * 스트링이 구역을 넘나들지는 않는다(대수가 정해져 있어 한 대에 몰릴 때만 가까운 구역끼리 묶는다 → shareDevices).
  */
 function buildDrawingGroups(p, layout) {
   const { tables, dims, zones } = layout;
@@ -170,21 +256,13 @@ function buildDrawingGroups(p, layout) {
   const stripW = Math.max(1, Math.round(Math.sqrt((K0 / Math.max(perTable, 1e-9)) * (pitch / step))));
   const chains = zones.map((z) => zoneChain(z.blocks, tables, stripW * step));
 
-  // 구역별 기기 수. 떨어진 구역끼리는 기기를 함께 쓰지 못하므로 구역마다 필요한 만큼(스트링 수 ÷ 대당 스트링 수, 올림) 둔다.
-  // 대수가 정해져 있으면(인버터 대수 지정) 구역마다 한 대씩 준 뒤, 대당 스트링이 가장 많은 구역부터 한 대씩 더 준다(가장 많이 걸린 기기의 부담이 가장 작아진다).
+  // 구역별 기기 수. 떨어진 구역끼리는 기기를 함께 쓰지 않는 것으로 보고 구역마다 필요한 만큼(스트링 수 ÷ 대당 스트링 수, 올림) 둔다.
+  // 대수가 정해져 있으면(인버터 대수 지정) 그 대수를 구역에 나눈다(shareDevices)
   const live = zones.map((z, i) => i).filter((i) => zones[i].strings > 0);
   let parts;
-  if (live.length <= 1 || (nFixed && nGroups < live.length)) parts = [{ chain: [].concat(...chains), n: nGroups }];
+  if (live.length <= 1) parts = [{ chain: [].concat(...chains), n: nGroups }];
   else if (!nFixed) parts = live.map((i) => ({ chain: chains[i], n: Math.max(1, Math.ceil(zones[i].strings / K0)) }));
-  else {
-    const count = live.map(() => 1);
-    for (let rest = nGroups - live.length; rest > 0; rest--) {
-      let most = 0;
-      for (let k = 1; k < live.length; k++) if (zones[live[k]].strings / count[k] > zones[live[most]].strings / count[most]) most = k;
-      count[most]++;
-    }
-    parts = live.map((i, k) => ({ chain: chains[i], n: Math.min(count[k], zones[i].strings) }));
-  }
+  else parts = shareDevices(live.map((i) => ({ chain: chains[i], strings: zones[i].strings })), nGroups, tables);
 
   const groups = [];
   const tableGroup = new Int32Array(tables.length).fill(-1);

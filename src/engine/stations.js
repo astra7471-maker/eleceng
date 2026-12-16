@@ -3,6 +3,7 @@
 // 용량이 고른(기기 수 차이 1 이하) 군집을 만들되, 기기~수배전반 도로망 거리의 합이
 // 줄어드는 방향으로 위치(1-중앙값)와 배정을 번갈아 고친다.
 
+import { isApart, placeApart } from './apart.js';
 import { buildNetwork, placeDevices, ROAD_KINDS } from './devices.js';
 
 const MAX_CANDIDATES = 900;
@@ -38,9 +39,17 @@ function thinCandidates(net, nodes, max) {
   }
 }
 
+/** 기기가 있는 구역: 물린 스트링이 가장 많은 구역(작은 구역은 이웃 구역과 기기를 함께 쓸 수 있다) */
+function zoneOfDevice(d, tables) {
+  const n = new Map();
+  for (const q of d.tables) n.set(tables[q.t].block, (n.get(tables[q.t].block) || 0) + q.n);
+  return [...n].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+}
+
 /**
  * 도로망 + 기기 기준점 + 거리 행렬.
  * D[d][c] = 기기 d 에서 수배전반 후보 지점 cand[c] 까지의 도로망 거리.
+ * apart[d] = 떨어진 구역이 여럿인 도면 배치에서 기기 d 가 있는 구역의 번호(그런 배치가 아니면 apart 는 null).
  */
 export function buildAnchors(p, layout, grouping, unit = null) {
   const net = buildNetwork(layout);
@@ -64,7 +73,8 @@ export function buildAnchors(p, layout, grouping, unit = null) {
       for (let d = 0; d < n; d++) D[d][c] = dist[devices[d].node];
     }
   }
-  return { net, devices, cand, D, crossAt };
+  const apart = isApart(p, layout.drawing) ? devices.map((d) => zoneOfDevice(d, layout.tables)) : null;
+  return { net, devices, cand, D, crossAt, apart };
 }
 
 /**
@@ -88,6 +98,8 @@ function placeStationsByCell(anchors, knee) {
 export function placeStations(p, anchors, knee = Infinity) {
   const { devices } = anchors;
   if (devices.length && devices[0].cell !== undefined) return placeStationsByCell(anchors, knee);
+  // 떨어진 구역이 여럿인 도면 배치: 크기를 고르게 맞추지 않고 구역에 맞춰 나눈다
+  if (devices.length && anchors.apart) return placeApart(p, anchors, knee, { optimize, renumber });
   const n = devices.length;
   const N = Math.max(1, Math.min(n, p.station.count));
   // 지역 탐색은 출발점에 따라 결과가 달라지므로, 성격이 다른 초기 분할 세 가지에서

@@ -1,6 +1,6 @@
 // 화면 조립과 상태 관리
 
-import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, familyOf, getPath, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, hasDrawing, migrateParams, normalizeParams, optimizeDesign, parcelMode, registerDrawing, runSweep, sensitivity, setPath, summarize } from '../engine/index.js';
+import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, fitStations, familyOf, getPath, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, keepStations, hasDrawing, migrateParams, normalizeParams, optimizeDesign, parcelMode, registerDrawing, runSweep, sensitivity, setPath, summarize } from '../engine/index.js';
 import { connectHost, isEmbedded } from './embed.js';
 import { toDxf } from './exporters.js';
 import { parseBoundary } from './geoimport.js';
@@ -135,15 +135,31 @@ function load() {
   if (!state.scenarios.some((s) => s.id === state.activeId)) state.activeId = state.scenarios[0].id;
 }
 
-/** 바깥 프로그램이 준 설계 조건과 단가표를 모든 시나리오에 반영한다. 바뀐 것이 있으면 true */
-function applyHost(seed) {
+/** 바깥 프로그램이 준 설계 조건과 단가표를 모든 시나리오에 반영한다. 바뀐 것이 있으면 true. refit: 수배전반 수를 잡아 둔 도면이어도 다시 잡는다 */
+function applyHost(seed, refit = false) {
   let changed = false;
   for (const sc of state.scenarios) {
     if (host.design && applyHostDesign(sc.params, host.design, { seedStations: seed })) changed = true;
     if (host.prices !== undefined && applyHostPrices(sc.params, host.prices)) changed = true;
   }
+  if (host.design && fitAll(refit)) changed = true;
   if (changed) summaries.clear();
   return changed || seed;
+}
+
+/** 떨어진 구역이 여럿인 도면이면 안마다 수배전반 수를 총비용이 가장 낮은 대수로 잡는다(도면마다 한 번). 새로 잡은 안이 있으면 true */
+function fitAll(again) {
+  const until = Date.now() + 3000; // 아주 큰 도면에서도 화면을 오래 세우지 않는다
+  const cur = active();
+  let from = 0; // 앞 안에서 찾은 대수에서 이어 찾는다(땅이 같아 알맞은 대수도 비슷하다)
+  for (const sc of [cur, ...state.scenarios.filter((q) => q !== cur)]) {
+    try {
+      from = fitStations(sc.params, { cache, until, from, again }) || from;
+    } catch {
+      /* 계산하지 못하는 안은 그대로 둔다(그 안을 열면 까닭이 화면에 나온다) */
+    }
+  }
+  return from > 0;
 }
 
 /** 내장 모드에서 잠그는 입력: 견적기가 정하는 값 */
@@ -1142,7 +1158,7 @@ function start() {
         askDrawing();
         if ('prices' in msg) host.prices = msg.prices;
         renderHostNote();
-        if (applyHost(false)) recompute();
+        if (applyHost(false, msg.refit === true)) recompute();
         else if (form) form.sync(); // 값은 그대로여도 잠글 입력이 달라졌을 수 있다(바깥에서 주던 값을 더는 안 주는 경우)
       },
       // 지금 보고 있지 않은 안의 물량도 달라고 할 수 있다(견적기가 반영해 둔 안을 다시 계산할 때)
@@ -1215,7 +1231,8 @@ function hostInit(msg) {
   }
   const fresh = !state.scenarios.length;
   load();
-  applyHost(fresh);
+  if (!fresh && host.design) for (const sc of state.scenarios) keepStations(sc.params, host.design);
+  applyHost(fresh, msg.refit === true);
   boot();
   renderHostNote();
 }

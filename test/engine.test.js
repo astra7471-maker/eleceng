@@ -10,6 +10,7 @@ import { designFeeders, routeCost, totalCost } from '../src/engine/mv.js';
 import {
   CABLE_FAMILIES,
   MV_KV,
+  ampacityOf,
   circuitPerformance,
   groupFactor,
   lossValuePerW,
@@ -18,6 +19,7 @@ import {
   mvName,
   parallelFactor,
   shortCircuitMinSize,
+  sizeChain,
   sizeCircuit,
   trenchBanks,
   unitPrice,
@@ -723,6 +725,101 @@ test('배치: 비용 최적 위치는 어레이 내부·도로변보다 나쁘�
   assert.equal(al.devices.reduce((s, d) => s + d.strings, 0), al.totals.nStrings);
   assert.equal(al.stat.dcString.circuits, al.totals.nStrings);
   assert.equal(al.warnings.filter((w) => w.level === 'error').length, 0);
+});
+
+// ── 이어진 피더의 구간 굵기 ───────────────────────────────────────
+test('22.9kV: 한 줄로 이어진 구간의 굵기는 전압강하 합으로 한도를 지키며 가장 싸게 고른다', () => {
+  const fam = CABLE_FAMILIES['mv-cu'];
+  const ctx = { tempC: 20, lossValue: 2000, price: (s) => 6000 + 270 * s };
+  const base = { minSize: 60, stdOnly: true, maxParallel: 1, install: 'duct', derate: 1, vdLimit: 1 };
+  let seed = 22;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  let tight = 0;
+  let worst = 1;
+  for (let t = 0; t < 400; t++) {
+    const mode = t % 2 ? 'econ' : 'min';
+    const n = 2 + Math.floor(rnd() * 4);
+    const load = Array.from({ length: n }, () => 20 + rnd() * 90);
+    const list = load.map((_, k) => {
+      const I = load.slice(k).reduce((x, y) => x + y, 0);
+      return { c: { I, Idesign: I, L: 100 + rnd() * 1800, V: 22900, kind: 'ac3', pf: 0.99 }, spec: { ...base, mode } };
+    });
+    const limit = 0.15 + rnd() * 0.9;
+    const got = sizeChain(list, fam, ctx, limit);
+    const cost = (e) => e.cost + (mode === 'econ' ? e.lossW * ctx.lossValue : 0);
+    const sum = (es, f) => es.reduce((x, e) => x + f(e), 0);
+    // 모든 조합을 다 견준 답
+    const rows = list.map(({ c, spec }) => fam.sizes.filter((z) => z.std).map((z) => sizeCircuit(c, fam, { ...spec, mode: 'fixed', size: z.s }, ctx)).filter((e) => e.okAmp));
+    let best = Infinity;
+    let least = 0;
+    const walk = (k, c, v) => {
+      if (k === rows.length) {
+        if (v <= limit + 1e-9 && c < best) best = c;
+        return;
+      }
+      for (const e of rows[k]) walk(k + 1, c + cost(e), v + e.vdPct);
+    };
+    walk(0, 0, 0);
+    least = rows.reduce((x, row) => x + Math.min(...row.map((e) => e.vdPct)), 0);
+    assert.ok(got.every((e) => e.okAmp && e.n === 1));
+    if (best === Infinity) {
+      assert.ok(got.every((e) => !e.okVd) && near(sum(got, (e) => e.vdPct), least, 1e-9, 1e-9)); // 다 굵게 해도 안 되면 가장 굵은 것
+      continue;
+    }
+    assert.ok(got.every((e) => e.okVd) && sum(got, (e) => e.vdPct) <= limit + 1e-9);
+    worst = Math.max(worst, sum(got, cost) / best);
+    if (sum(rows.map((row) => row.reduce((x, e) => (cost(e) < cost(x) ? e : x))), (e) => e.vdPct) > limit) tight++;
+  }
+  assert.ok(tight > 60, `한도에 걸린 경우 ${tight}`);
+  assert.ok(worst <= 1 + 1e-9, `가장 싼 답의 ${worst} 배`);
+});
+
+test('22.9kV: 앞 구간이 허용전류 때문에 굵어져 남은 전압강하 여유를 끝 구간이 쓴다', () => {
+  const r = evaluate(withSet({ 'layout.dcMWp': 200, 'station.count': 40 }));
+  const fam = CABLE_FAMILIES['mv-cu'];
+  const cab = r.params.cables.mv;
+  let ends = 0;
+  for (const f of r.feeders) {
+    const segs = r.mvSegs.filter((g) => g.feeder === f.id);
+    const sum = segs.reduce((x, g) => x + g.vdPct, 0);
+    assert.ok(near(sum, f.vdPct, 1e-9, 1e-9) && sum <= cab.vdLimit + 1e-9);
+    // 허용전류만으로 고른 굵기의 전압강하 합이 한도 안이면 그 굵기 그대로다
+    const thin = segs.map((g) => fam.sizes.find((z) => z.std && z.s >= cab.minSize && ampacityOf(z, cab.install) * cab.derate * g.gf >= g.Idesign - 1e-9));
+    if (thin.some((z) => !z)) continue;
+    const vd = segs.reduce((x, g, k) => x + circuitPerformance({ I: g.I, L: g.oneWay, V: 22900, kind: 'ac3', pf: r.params.mv.pf }, fam, thin[k], 1, r.params.cables.tempC).vdPct, 0);
+    if (vd > cab.vdLimit) continue;
+    segs.forEach((g, k) => assert.ok(g.size === thin[k].s && g.parallel === 1, `피더 ${f.id} 구간 ${k}: ${g.size} / ${thin[k].s}`));
+    if (segs.length > 1) ends++;
+  }
+  assert.ok(ends > 5);
+});
+
+test('22.9kV: 굵기 종류 수 · 병렬 · 낮은 한도에서도 구간마다 허용전류를, 피더마다 전압강하 한도를 지킨다', () => {
+  const cache = {};
+  let thick = 0;
+  for (const kv of [
+    { 'cables.mv.vdLimit': 0.2 },
+    { 'cables.mv.vdLimit': 0.2, 'cables.mv.mode': 'econ' },
+    { 'cables.mv.vdLimit': 0.2, 'cables.mv.maxSizes': 2 },
+    { 'cables.mv.vdLimit': 0.2, 'cables.mv.stdOnly': false, 'cables.mv.maxSizes': 3 },
+    { 'cables.mv.vdLimit': 0.2, 'cables.mv.maxParallel': 3, 'mv.feederMaxMva': 30 },
+    { 'cables.mv.vdLimit': 0.2, 'cables.mv.maxParallel': 3, 'mv.feederMaxMva': 30, 'cables.mv.maxSizes': 1 },
+    { 'cables.mv.vdLimit': 0.2, 'cables.mv.family': 'mv-al' },
+  ]) {
+    const r = evaluate(withSet({ 'layout.dcMWp': 120, 'station.count': 24, ...kv }), cache);
+    const lim = r.params.cables.mv;
+    assert.ok(!r.warnings.some((w) => /피더 .*전압강하 한도/.test(w.text)), `${JSON.stringify(kv)}: ${r.warnings.map((w) => w.text).join(' / ')}`);
+    for (const g of r.mvSegs) assert.ok(g.okAmp, JSON.stringify(kv));
+    for (const f of r.feeders) assert.ok(f.vdPct <= lim.vdLimit + 1e-9, `${JSON.stringify(kv)}: ${f.vdPct}`);
+    if (lim.maxSizes) assert.ok(new Set(r.mvSegs.map((g) => g.size)).size <= lim.maxSizes);
+    const loose = evaluate(withSet({ 'layout.dcMWp': 120, 'station.count': 24, ...kv, 'cables.mv.vdLimit': 3 }), cache);
+    if (loose.feeders.some((f) => f.vdPct > lim.vdLimit)) thick++; // 한도가 실제로 걸리는 조건
+    assert.ok(r.stat.mv.cost + (lim.mode === 'econ' ? r.stat.mv.lossW * lossValuePerW(r.params.econ) : 0) >= loose.stat.mv.cost + (lim.mode === 'econ' ? loose.stat.mv.lossW * lossValuePerW(r.params.econ) : 0) - 1);
+  }
+  assert.equal(thick, 6); // 한 굵기로만 깔 때는 이미 굵어서 걸리지 않는다
 });
 
 // ── 단락 강도 ─────────────────────────────────────────────────────
