@@ -35,7 +35,6 @@ export function tableDims(p) {
     bandW,
     blockH,
     stringSpan: Math.min(tableLen, stringSpan),
-    stringVmp: T.modulesPerString * M.vmp,
     gcr: slant / L.rowPitch,
   };
 }

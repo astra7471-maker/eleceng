@@ -5,5 +5,5 @@ export { tableDims, parcelMode, parcelSpec, drawingMode } from './layout.js';
 export { DRAWING_LIMIT, DRAWING_STRIDE, registerDrawing, hasDrawing, drawingInfo, forgetDrawings } from './drawing.js';
 export { runSweep } from './sweep.js';
 export { optimizeDesign, analyzeRuns, levelName, recost, sensitivity, OPT_DIMENSIONS, OBJECTIVES, SENS_FACTORS } from './optimize.js';
-export { HOST_DESIGN_PATHS, HOST_DRAWING_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, applyHostDesign, applyHostPrices, fitStations, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, keepStations, pitchForGcr } from './host.js';
+export { HOST_DESIGN_PATHS, HOST_DRAWING_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, applyHostDesign, applyHostPrices, fitStations, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, keepStations, pitchForGcr, releaseHostElec } from './host.js';
 export { BUS_MAX_A, cheapestCount, isApart, withinLimits } from './apart.js';

@@ -1176,3 +1176,37 @@ test('내부망 전압: 설비비에 전압 할증이 없고, 선택지·민감�
   assert.ok(!OPT_DIMENSIONS.some((d) => d.id === 'voltage'));
   assert.ok(!SENS_FACTORS.some((f) => f.id === 'equip33'));
 });
+
+test('값 하나만 고쳐도 기억해 둔 중간 계산이 남지 않는다(모든 숫자·켬끔 변수)', () => {
+  const leaves = (o, path = '') => Object.entries(o).flatMap(([k, v]) => (v && typeof v === 'object' && !Array.isArray(v) ? leaves(v, `${path}${k}.`) : [[path + k, v]]));
+  const sig = (r) => JSON.stringify([r.cost, r.totals, r.boq, r.stat, r.mvSegs.map((m) => [m.size, m.parallel, m.oneWay]), r.warnings.map((w) => w.text)]);
+  for (const patch of [{}, { 'inverter.placement': 'station' }, { 'inverter.placement': 'auto' }, { 'inverter.type': 'central' }, { 'station.plants': 4, 'station.count': 4 }]) {
+    const p0 = clone(DEFAULT_PARAMS);
+    p0.layout.dcMWp = 6;
+    p0.station.count = 2;
+    for (const [path, v] of Object.entries(patch)) setPath(p0, path, v);
+    const cache = {};
+    let n = 0;
+    for (const [path, v] of leaves(p0)) {
+      const t = typeof v === 'number' ? (v ? v * 0.8 : 2) : typeof v === 'boolean' ? !v : undefined;
+      if (t === undefined) continue;
+      const p = clone(p0);
+      setPath(p, path, t);
+      evaluate(p0, cache); // 고치기 전의 계산을 기억해 둔 채로
+      assert.equal(sig(evaluate(p, cache)), sig(evaluate(p, {})), `${JSON.stringify(patch)} ${path} ${v} → ${t}`);
+      n++;
+    }
+    assert.ok(n > 60, `변수 ${n}개`);
+  }
+  // 스트링 전압이 낮아지면 같은 길이에서도 전압강하율이 커져 DC 스트링 케이블이 달라진다
+  const p = clone(DEFAULT_PARAMS);
+  p.layout.dcMWp = 12;
+  p.station.count = 3;
+  p.inverter.placement = 'station';
+  const cache = {};
+  const a = evaluate(p, cache);
+  p.module.vmp *= 0.8;
+  const b = evaluate(p, cache);
+  assert.ok(b.stat.dcString.vdMax > a.stat.dcString.vdMax || b.stat.dcString.cost > a.stat.dcString.cost, '이어서 계산해도 낮아진 전압을 쓴다');
+  assert.notEqual(sig(a), sig(b));
+});

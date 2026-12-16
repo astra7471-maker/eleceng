@@ -1,6 +1,6 @@
 // 화면 조립과 상태 관리
 
-import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, fitStations, familyOf, getPath, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, keepStations, hasDrawing, migrateParams, normalizeParams, optimizeDesign, parcelMode, registerDrawing, runSweep, sensitivity, setPath, summarize } from '../engine/index.js';
+import { DEFAULT_PARAMS, HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_PRICE_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, PARAMS_VERSION, SITE_PRESETS, applyHostDesign, applyHostPrices, clone, evaluate, fitStations, familyOf, getPath, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, keepStations, hasDrawing, migrateParams, normalizeParams, optimizeDesign, parcelMode, registerDrawing, releaseHostElec, runSweep, sensitivity, setPath, summarize } from '../engine/index.js';
 import { connectHost, isEmbedded } from './embed.js';
 import { toDxf } from './exporters.js';
 import { parseBoundary } from './geoimport.js';
@@ -1154,11 +1154,16 @@ function start() {
         if (!host.started) return;
         hostTheme(msg);
         if (msg.drawing) registerDrawing(msg.drawing);
-        if (msg.design) host.design = msg.design;
+        let freed = false; // 주던 모듈·인버터 사양을 더는 안 주면 어림값으로 되돌린다
+        if (msg.design) {
+          for (const sc of state.scenarios) if (releaseHostElec(sc.params, host.design, msg.design)) freed = true;
+          host.design = msg.design;
+        }
         askDrawing();
         if ('prices' in msg) host.prices = msg.prices;
         renderHostNote();
-        if (applyHost(false, msg.refit === true)) recompute();
+        if (freed) summaries.clear();
+        if (applyHost(false, msg.refit === true) || freed) recompute();
         else if (form) form.sync(); // 값은 그대로여도 잠글 입력이 달라졌을 수 있다(바깥에서 주던 값을 더는 안 주는 경우)
       },
       // 지금 보고 있지 않은 안의 물량도 달라고 할 수 있다(견적기가 반영해 둔 안을 다시 계산할 때)

@@ -6,7 +6,7 @@ import { CABLE_CATEGORIES, CABLE_FAMILIES, priceBookEntry, unitPrice } from '../
 import { DEFAULT_PARAMS, clone, normalizeParams } from '../src/engine/defaults.js';
 import { evaluate, summarize } from '../src/engine/evaluate.js';
 import { recost } from '../src/engine/optimize.js';
-import { HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, applyHostDesign, applyHostPrices, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, pitchForGcr } from '../src/engine/host.js';
+import { HOST_DESIGN_PATHS, HOST_GCR_PATHS, HOST_PLANT_PATHS, HOST_SLACK_PATHS, HOST_TILT_PATHS, applyHostDesign, applyHostPrices, hostCatalog, hostElec, hostExport, hostGcr, hostPlants, hostSlack, hostTilt, pitchForGcr, releaseHostElec } from '../src/engine/host.js';
 import { tableDims } from '../src/engine/layout.js';
 
 // 견적기 기본 설계 조건(100 MW, 640 Wp, 스트링 인버터 300 kW, 스테이션 6.6 MVA)
@@ -493,11 +493,58 @@ test('견적기가 고른 모듈·인버터의 전기 사양: 준 값은 그대�
   assert.equal(c.module.isc, 16.45);
   assert.equal(c.inverter.acVoltage, DEFAULT_PARAMS.inverter.acVoltage);
 
-  // 주던 값을 안 주게 되면 마지막 값이 남고(잠금만 풀린다), 그 뒤 모듈 출력이 바뀌면 거기서 비례해 어림한다
+  // applyHostDesign 만으로는 주던 값을 안 줘도 마지막 값이 남는다(되돌리는 것은 releaseHostElec). 모듈 출력이 바뀌면 거기서 비례해 어림한다
   const u = clone(p);
   assert.equal(applyHostDesign(u, HOST), false);
   assert.equal(u.module.isc, 16.45);
   applyHostDesign(u, { ...HOST, moduleW: 720 });
   assert.ok(Math.abs(u.module.isc - 16.45 * 720 / 640) < 0.006);
   assert.equal(u.module.vmp, 41.2);
+});
+
+test('모듈 출력 = Vmp × Imp: 하나만 주면 나머지를 출력에서 정한다', () => {
+  assert.deepEqual(hostElec({ moduleW: 640, moduleVmp: 43.5 }), { 'module.vmp': 43.5, 'module.imp': 14.71, 'module.isc': 15.63 });
+  assert.deepEqual(hostElec({ moduleW: 640, moduleImp: 16 }), { 'module.imp': 16, 'module.vmp': 40, 'module.isc': 17.01 });
+  // 준 값은 건드리지 않는다
+  assert.deepEqual(hostElec({ moduleW: 640, moduleVmp: 43.5, moduleImp: 14.8, moduleIsc: 15.5 }), { 'module.vmp': 43.5, 'module.imp': 14.8, 'module.isc': 15.5 });
+  assert.deepEqual(hostElec({ moduleW: 640, moduleIsc: 15.5 }), { 'module.isc': 15.5 });
+  // 정한 값이 받는 범위를 벗어나면(잘못 적은 Vmp) 넣지 않는다
+  assert.deepEqual(hostElec({ moduleW: 640, moduleVmp: 6 }), { 'module.vmp': 6 });
+});
+
+test('주던 모듈·인버터 사양을 빼면 어림값으로 돌아간다', () => {
+  const send = (p, was, now) => {
+    const freed = releaseHostElec(p, was, now);
+    return applyHostDesign(p, now) || freed;
+  };
+  const fresh = (hd) => {
+    const p = clone(DEFAULT_PARAMS);
+    applyHostDesign(p, hd, { seedStations: true });
+    return p;
+  };
+  const SPEC = { moduleVmp: 40, inverterAcV: 690, inverterMaxKva: 310 };
+  const p = fresh(HOST);
+  const before = clone(p);
+  assert.equal(send(p, HOST, { ...HOST, ...SPEC }), true);
+  assert.deepEqual([p.module.vmp, p.module.imp, p.inverter.acVoltage, p.inverter.maxKva], [40, 16, 690, 310]);
+  assert.equal(send(p, { ...HOST, ...SPEC }, HOST), true);
+  assert.deepEqual([p.module, p.inverter], [before.module, before.inverter]);
+  assert.equal(releaseHostElec(p, HOST, HOST), false);
+
+  // 받던 적이 없는 값은 배선안에 넣어 둔 그대로 둔다
+  p.module.vmp = 42;
+  p.inverter.acVoltage = 690;
+  assert.equal(send(p, HOST, HOST), false);
+  assert.deepEqual([p.module.vmp, p.inverter.acVoltage], [42, 690]);
+
+  // 무엇을 적었다가 무엇으로 바꾸든, 처음부터 그 조건으로 시작한 것과 같다(출력·정격을 함께 바꿔도)
+  const designs = [];
+  for (const moduleW of [640, 650, 720]) for (const spec of [{}, { moduleVmp: 41.2 }, { moduleIsc: 16.45 }, { moduleVmp: 44.6, moduleImp: 14.5, moduleIsc: 15.3 }]) for (const inv of [{}, { inverterKw: 125, inverterMaxKva: 137.5, inverterAcV: 380 }]) designs.push({ ...HOST, moduleW, ...spec, ...inv });
+  for (const a of designs) for (const b of designs) {
+    const q = fresh(a);
+    send(q, a, b);
+    const r = fresh(b);
+    for (const k of ['vmp', 'imp', 'isc', 'watt']) assert.ok(Math.abs(q.module[k] - r.module[k]) < 0.0151, `${k} ${q.module[k]} / ${r.module[k]} · ${JSON.stringify([a.moduleW, a.moduleVmp, a.moduleIsc, b.moduleW, b.moduleVmp, b.moduleIsc])}`);
+    assert.ok(Math.abs(q.inverter.maxKva - r.inverter.maxKva) <= 1 && q.inverter.acVoltage === r.inverter.acVoltage, `${q.inverter.maxKva} / ${r.inverter.maxKva}`);
+  }
 });

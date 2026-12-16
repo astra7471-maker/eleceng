@@ -183,7 +183,7 @@ export function evaluate(input, cache = null) {
   const DC = specOf('dcString');
   const COL = specOf(colCat);
   const MV = specOf('mv');
-  const Vdc = dims.stringVmp;
+  const Vdc = p.table.modulesPerString * p.module.vmp; // 배치(layout)는 Vmp 와 무관하게 기억해 두므로, 스트링 전압은 거기 담지 않고 여기서 구한다
   const Idc = p.module.imp;
   const IdcDesign = 1.25 * p.module.isc;
   const Iac = (p.inverter.maxKva * 1000) / (Math.sqrt(3) * p.inverter.acVoltage);
@@ -209,8 +209,8 @@ export function evaluate(input, cache = null) {
     colPerM: (CABLE_CATEGORIES[colCat].conductors * colPick.n * (colPick.unitPrice + instCol) + colPick.lossW * lossInc) * cab.slack + (p.econ.includeTrench ? p.econ.trenchCost : 0),
   };
 
-  const placeKey =
-    p.inverter.placement === 'center' ? 'c' : p.inverter.placement === 'auto' ? `a${Math.round(unit.dcPerM / 100)}_${Math.round(unit.colPerM / 1000)}` : 'r';
+  // 비용 최적 위치는 1 m 당 비용에 따라 달라지므로 그 값을 그대로 열쇠에 넣는다(어림하면 단가를 조금 고쳤을 때 앞서 고른 위치가 남는다)
+  const placeKey = p.inverter.placement === 'center' ? 'c' : p.inverter.placement === 'auto' ? `a${unit.dcPerM}_${unit.colPerM}` : 'r';
   const kA = `${kG}|${placeKey}`;
   const anchors = memo(cache, 'anchors', kA, 8, () => buildAnchors(p, layout, grouping, unit));
 

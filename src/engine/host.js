@@ -5,7 +5,7 @@
 
 import { cheapestCount, isApart, withinLimits } from './apart.js';
 import { CABLE_CATEGORIES, CABLE_FAMILIES, familyOf, mvName } from './cables.js';
-import { clone } from './defaults.js';
+import { DEFAULT_PARAMS, clone } from './defaults.js';
 import { hasDrawing } from './drawing.js';
 import { evaluate } from './evaluate.js';
 import { tableDims } from './layout.js';
@@ -87,7 +87,8 @@ export function hostTilt(hd) {
 
 /**
  * 견적기가 준 모듈·인버터 전기 사양 가운데 쓸 수 있는 것을 { 시나리오 변수: 값 } 으로 돌려준다(준 것만 따르고 잠근다).
- *   moduleVmp·moduleImp·moduleIsc: 모듈의 최대출력 전압·전류와 단락 전류(스트링 케이블의 전류·전압강하에 쓴다)
+ *   moduleVmp·moduleImp·moduleIsc: 모듈의 최대출력 전압·전류와 단락 전류(스트링 케이블의 전류·전압강하에 쓴다).
+ *   출력 = Vmp × Imp 이므로 Vmp 와 Imp 가운데 하나만 주면 나머지를 모듈 출력에서 정하고, Isc 를 안 주면 Imp 에 비례해 잡는다.
  *   inverterMaxKva·inverterAcV: 스트링 인버터의 최대 피상전력과 교류 출력 전압(저압 케이블 전류에 쓴다).
  *   센트럴 인버터는 집전이 직류라 쓰이지 않으므로 받지 않고, 최대 피상전력이 정격보다 작으면 잘못 적은 값으로 보고 받지 않는다.
  */
@@ -105,7 +106,51 @@ export function hostElec(hd) {
     }
     out[path] = v;
   }
+  const w = pos(hd.moduleW);
+  const derive = (path, v) => {
+    const [, , lo, hi] = HOST_ELEC.find((q) => q[1] === path);
+    const x = Math.round(v * 100) / 100;
+    if (!(path in out) && x >= lo && x <= hi) out[path] = x;
+  };
+  if (w && 'module.vmp' in out) derive('module.imp', w / out['module.vmp']);
+  if (w && 'module.imp' in out) derive('module.vmp', w / out['module.imp']);
+  if ('module.imp' in out) derive('module.isc', (out['module.imp'] * DEFAULT_PARAMS.module.isc) / DEFAULT_PARAMS.module.imp);
   return out;
+}
+
+/**
+ * 견적기가 주던 전기 사양을 더는 주지 않으면 어림값으로 되돌린다(시나리오를 직접 고친다). applyHostDesign 바로 앞에서 부른다.
+ * 되돌리지 않으면 마지막에 받은 값이 남아 '비워 두면 어림'이 되지 않는다. 받던 적이 없는 값은 시나리오에 넣어 둔 그대로 둔다.
+ * @param was 앞서 받은 설계 조건
+ * @param now 새로 받은 설계 조건
+ * @returns {boolean} 바뀐 값이 있는지
+ */
+export function releaseHostElec(p, was, now) {
+  const before = hostElec(was);
+  const after = hostElec(now);
+  const M = DEFAULT_PARAMS.module;
+  const V = DEFAULT_PARAMS.inverter;
+  // 지금 출력·정격 기준으로 어림한다. 출력·정격도 함께 바뀌면 이어지는 applyHostDesign 이 새 값에 비례시키며 반올림하므로 여기서는 끝수를 남긴다
+  const w = pos(now && now.moduleW);
+  const kw = pos(now && now.inverterKw);
+  const amp = (x) => (w && w !== p.module.watt ? x : Math.round(x * 100) / 100);
+  const kva = (x) => (kw && kw !== p.inverter.ratedKw ? x : Math.round(x));
+  const auto = {
+    'module.vmp': M.vmp,
+    'module.imp': amp((M.imp * p.module.watt) / M.watt),
+    'module.isc': amp((M.isc * p.module.watt) / M.watt),
+    'inverter.maxKva': kva((V.maxKva * p.inverter.ratedKw) / V.ratedKw),
+    'inverter.acVoltage': V.acVoltage,
+  };
+  let hit = false;
+  for (const path of Object.keys(before)) {
+    if (path in after) continue;
+    const [group, key] = path.split('.');
+    if (p[group][key] === auto[path]) continue;
+    p[group][key] = auto[path];
+    hit = true;
+  }
+  return hit;
 }
 
 /**

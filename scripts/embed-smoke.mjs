@@ -282,23 +282,39 @@ try {
   const kmAfter = resS.export.cables.reduce((t, c) => t + c.conductorM, 0);
   check(lockS.locked && lockS.all && kmAfter > kmBefore * 1.08 && lockS.stations === 12, `케이블 여장률 20%: 모든 안에 적용되고 케이블이 늘어남 (${(kmBefore / 1000).toFixed(0)} → ${(kmAfter / 1000).toFixed(0)} km), 수배전반 수는 그대로`);
 
-  // 고른 모듈·인버터의 전기 사양을 받으면 모든 안이 그 값을 쓰고 그 입력만 잠긴다. 다시 안 주면 잠금이 풀린다
+  // 고른 모듈·인버터의 전기 사양을 받으면 모든 안이 그 값을 쓰고 그 입력이 잠긴다(Vmp 만 주면 Imp 는 출력에서 정해지므로 함께 잠긴다). 다시 안 주면 잠금이 풀리고 어림값으로 돌아간다
   const elecFree = await a.frame.evaluate(() => ['f-module-vmp', 'f-module-imp', 'f-module-isc', 'f-inverter-maxKva', 'f-inverter-acVoltage'].map((id) => document.getElementById(id).disabled));
   const nResE = await a.page.evaluate(() => window.count('result'));
   const DESIGN_S = { ...DESIGN, dcMWp: 80, gcr: 0.4, inverters: 266, tilt: 30, plants: 0, slack: 1.2 };
-  await a.page.evaluate((design) => window.send('design', { design }), { ...DESIGN_S, moduleVmp: 41.2, moduleIsc: 16.45, inverterMaxKva: 330, inverterAcV: 690 });
+  const DESIGN_E = { ...DESIGN_S, moduleVmp: 41.2, moduleIsc: 16.45, inverterMaxKva: 330, inverterAcV: 690 };
+  const specWas = await a.frame.evaluate(() => window.__pv.state.scenarios.map((sc) => JSON.stringify([sc.params.module, sc.params.inverter.maxKva, sc.params.inverter.acVoltage])));
+  await a.page.evaluate((design) => window.send('design', { design }), DESIGN_E);
   await a.page.waitForFunction((n) => window.count('result') > n, nResE, { timeout: 20000 });
   const lockE = await a.frame.evaluate(() => ({
     locked: ['f-module-vmp', 'f-module-imp', 'f-module-isc', 'f-inverter-maxKva', 'f-inverter-acVoltage'].map((id) => document.getElementById(id).disabled),
     title: document.getElementById('f-module-isc').closest('.f').title + ' / ' + document.getElementById('f-inverter-maxKva').closest('.f').title,
-    all: window.__pv.state.scenarios.every((sc) => sc.params.module.vmp === 41.2 && sc.params.module.isc === 16.45 && sc.params.inverter.maxKva === 330 && sc.params.inverter.acVoltage === 690),
+    all: window.__pv.state.scenarios.every((sc) => sc.params.module.vmp === 41.2 && sc.params.module.imp === 15.53 && sc.params.module.isc === 16.45 && sc.params.inverter.maxKva === 330 && sc.params.inverter.acVoltage === 690),
     shown: document.getElementById('f-module-isc').value,
   }));
-  check(elecFree.every((x) => !x) && lockE.locked.join() === 'true,false,true,true,true' && /모듈/.test(lockE.title) && /인버터/.test(lockE.title) && lockE.all && Number(lockE.shown) === 16.45, `모듈·인버터 전기 사양을 받으면 모든 안에 적용되고 준 입력만 잠김 (${lockE.locked.join()})`);
+  check(elecFree.every((x) => !x) && lockE.locked.join() === 'true,true,true,true,true' && /모듈/.test(lockE.title) && /인버터/.test(lockE.title) && lockE.all && Number(lockE.shown) === 16.45, `모듈·인버터 전기 사양을 받으면 모든 안에 적용되고 그 입력이 잠김 · Vmp 만 주면 Imp 는 출력에서 정해짐 (${lockE.locked.join()})`);
+  // 열어 둔 채 Vmp 만 고친 화면의 물량은, 같은 조건으로 새로 연 화면의 물량과 같다(기억해 둔 배치에서 옛 전압을 꺼내 쓰지 않는다)
+  const DESIGN_V = { ...DESIGN_E, moduleVmp: 33 };
+  const nResV = await a.page.evaluate(() => window.count('result'));
+  const dcOf = (x) => JSON.stringify(x.cables.filter((c) => c.cat === 'dcString').map((c) => [c.size, Math.round(c.conductorM)]));
+  const dcWas = dcOf(await a.page.evaluate(() => window.last('result').export));
+  await a.page.evaluate((design) => window.send('design', { design }), DESIGN_V);
+  await a.page.waitForFunction((n) => window.count('result') > n && window.last('state').state.scenarios.every((sc) => sc.params.module.vmp === 33), nResV, { timeout: 20000 });
+  const edited = await a.page.evaluate(() => ({ x: window.last('result').export, state: window.last('state').state }));
+  const v2 = await openHost();
+  await v2.page.evaluate(([state, design, pr]) => window.send('init', { state, design, prices: pr, theme: 'light' }), [edited.state, DESIGN_V, prices]);
+  await v2.page.waitForFunction(() => window.count('result') > 0, null, { timeout: 20000 });
+  const reopened = await v2.page.evaluate(() => window.last('result').export);
+  await v2.ctx.close();
+  check(JSON.stringify(reopened) === JSON.stringify(edited.x) && dcOf(edited.x) !== dcWas, `Vmp 만 고쳐도 DC 스트링 케이블을 바로 다시 고르고, 새로 연 화면과 물량이 같음 (${dcWas} → ${dcOf(edited.x)})`);
   await a.page.evaluate((design) => window.send('design', { design }), DESIGN_S);
   await a.frame.waitForFunction(() => !document.getElementById('f-module-isc').disabled, null, { timeout: 20000 });
-  const freeE = await a.frame.evaluate(() => ({ locked: ['f-module-vmp', 'f-module-isc', 'f-inverter-maxKva', 'f-inverter-acVoltage'].some((id) => document.getElementById(id).disabled), kept: window.__pv.state.scenarios.every((sc) => sc.params.module.isc === 16.45) }));
-  check(!freeE.locked && freeE.kept, '전기 사양을 다시 안 주면 잠금이 풀리고 마지막 값이 남음');
+  const freeE = await a.frame.evaluate(() => ({ locked: ['f-module-vmp', 'f-module-isc', 'f-inverter-maxKva', 'f-inverter-acVoltage'].some((id) => document.getElementById(id).disabled), spec: window.__pv.state.scenarios.map((sc) => JSON.stringify([sc.params.module, sc.params.inverter.maxKva, sc.params.inverter.acVoltage])) }));
+  check(!freeE.locked && freeE.spec.join() === specWas.join(), '전기 사양을 다시 안 주면 잠금이 풀리고 어림값으로 돌아감');
 
   // 지금 보고 있지 않은 안의 물량도 달라고 할 수 있다
   const other = await a.frame.evaluate(() => {
